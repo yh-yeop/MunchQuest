@@ -1,11 +1,12 @@
 // 중계 서버 연결 (WebSocket, wss 443). 서버 쪽은 worker/ 의 Durable Object 가 server.js 를 그대로 돌린다.
-export function connectWS(base, room, timeout = 8000) {
+// 세계는 하나라 주소도 하나다.
+export function connectWS(base, timeout = 8000) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${base.replace(/\/+$/, '')}/room/${room}`);
+    const ws = new WebSocket(`${base.replace(/\/+$/, '')}/world`);
     const h = [], c = [];
     let open = false, closed = false;
     const finish = () => { if (closed) return; closed = true; for (const f of c) f(); };
-    const timer = setTimeout(() => { if (!open) { try { ws.close(); } catch (e) { /* 무시 */ } reject(new Error('timeout')); } }, timeout);
+    const timer = setTimeout(() => { if (!open) { closed = true; try { ws.close(); } catch (e) { /* 무시 */ } reject(new Error('timeout')); } }, timeout);
     const api = {
       send: (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); },
       onMessage: (f) => h.push(f),

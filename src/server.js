@@ -4,7 +4,7 @@
 // conn = { send(msg), onMessage(fn), onClose(fn), close() }
 import { getMap, portalAt, START_MAP, TS, isSolid } from './map.js';
 import { step, quant, hitsWall, lineOfSight, newBody } from './sim.js';
-import { TICK_HZ, PLAYER, MOBS, MOB_TYPES, MOB_RESPAWN, PACK_R, DROP_LIFE, expToNext, shareBonus } from './data.js';
+import { TICK_HZ, PROTO, PLAYER, MOBS, MOB_TYPES, MOB_RESPAWN, PACK_R, DROP_LIFE, expToNext, shareBonus } from './data.js';
 import { PLAYER_COLORS } from './palette.js';
 import { mobAI } from './mobs.js';
 import { MemoryStore } from './store.js';
@@ -36,12 +36,13 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Server {
   // now: 입력 예산에 쓰는 시계(ms). 실제 서버는 진짜 시계를 넘긴다. 없으면 틱마다 1/20초씩 가는 가짜 시계 (테스트 · 결정적)
-  constructor({ maxPlayers = 50, rand = Math.random, now = null, deltaMobs = true, store = new MemoryStore() } = {}) {
+  constructor({ maxPlayers = 50, rand = Math.random, now = null, deltaMobs = true, store = new MemoryStore(), idleKick = IDLE_KICK } = {}) {
     this.players = new Map();   // id → 플레이어
     this.conns = new Map();
     this.byWho = new Map();     // 캐릭터 주인(who) → 지금 접속한 id. 캐릭터 하나에 접속 하나
     this.waiting = new Map();   // 아직 인사(hello) 안 한 연결 id → 기다린 시간(초)
     this.store = store;
+    this.idleKick = idleKick;   // 0: 내보내지 않음 (방장 브라우저 · 혼자 연습)
     this.zones = new Map();     // 맵 id → { map, mobs, bullets, spores, ev }
     this.tick = 0;
     this.joined = 0;
@@ -85,6 +86,7 @@ export class Server {
     if (!conn || !m || typeof m !== 'object') return;
     if (m.t === 'hello') {
       if (this.players.has(id)) return;
+      if (m.v !== undefined && m.v !== PROTO) { this.kick(id, 'old'); return; }
       // conn.who: 캐릭터 주인. 연결을 받은 쪽(Worker)이 기기 열쇠를 확인해 붙인다 — 메시지에 적힌 값은 믿지 않는다. 없으면 손님(저장 안 함)
       if (this.players.size >= this.maxPlayers && !this.byWho.has(conn.who)) { conn.send({ t: 'full' }); conn.close(); return; }
       this.enter(id, conn, cleanName(m.name));
@@ -168,7 +170,7 @@ export class Server {
     this.elapsed = Math.min(MAX_ELAPSED, Math.max(0, t - this.lastT));
     this.lastT = t;
     for (const [id, w] of this.waiting) { if (w >= HELLO_WAIT) this.kick(id, 'idle'); else this.waiting.set(id, w + this.elapsed / 1000); }
-    for (const p of [...this.players.values()]) { p.idle += this.elapsed / 1000; if (p.idle >= IDLE_KICK) this.kick(p.id, 'idle'); }
+    for (const p of [...this.players.values()]) { p.idle += this.elapsed / 1000; if (this.idleKick && p.idle >= this.idleKick) this.kick(p.id, 'idle'); }
     for (const p of this.players.values()) this.updatePlayer(p);
     const active = new Set();
     for (const p of this.players.values()) active.add(p.mapId);

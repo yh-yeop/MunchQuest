@@ -1,5 +1,5 @@
 # 냠냠 원정대 중계 · 권위 서버 (Cloudflare Workers + Durable Objects)
-# 방 코드 하나 = Durable Object 하나. 그 안에서 ../src/server.js 를 그대로 돌린다.
+# 세계 하나 = Durable Object 하나. 그 안에서 ../src/server.js 를 그대로 돌린다.
 name = "munchquest"
 main = "src/index.js"
 compatibility_date = "2025-06-01"

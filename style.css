@@ -60,8 +60,15 @@ button,input{font:inherit;color:inherit}
 .join input{text-transform:uppercase;letter-spacing:.2em;text-align:center}
 .join button{background:var(--sky);border-color:#7aa6d6;color:var(--ink);padding:var(--px) calc(8 * var(--px))}
 .msg{color:var(--lemon);text-align:center;line-height:1.5}
-.chans{display:flex;gap:calc(4 * var(--px))}
-.chans button{flex:1;background:var(--mint);border-color:#6fbf98;color:var(--ink)}
+.box button.go{background:var(--mint);border-color:#6fbf98;padding:calc(4 * var(--px))}
+.box button:disabled{opacity:.6;cursor:default}
+.code{display:flex;flex-direction:column;gap:calc(4 * var(--px));color:var(--cloud);line-height:1.4}
+/* 끊겼을 때: 게임 화면은 그대로 보이고 가운데 위에 한 칸 */
+.again{position:absolute;left:50%;top:calc(52 * var(--px));transform:translateX(-50%);width:max-content;max-width:90%;pointer-events:auto;text-align:center;
+  background:rgba(43,42,58,.94);border:var(--px) solid var(--lemon);padding:calc(6 * var(--px)) calc(10 * var(--px));color:var(--lemon)}
+.again .row{margin-top:calc(5 * var(--px));justify-content:center}
+.again button{flex:none;cursor:pointer;color:var(--ink);background:var(--mint);border:var(--px) solid #6fbf98;padding:var(--px) calc(8 * var(--px))}
+.again button.ghost{background:transparent;border-color:#5a5577;color:var(--cloud)}
 
 /* 끌어서 움직이는 막대: 손가락을 댄 자리에 받침, 끈 쪽으로 손잡이 (화면 크기와 무관하게 실제 px) */
 .stick{position:fixed;width:96px;height:96px;margin:-48px 0 0 -48px;border-radius:50%;border:2px solid rgba(251,247,239,.45);
@@ -90,7 +97,7 @@ button,input{font:inherit;color:inherit}
 
 /* 손가락으로 누르기 좋은 크기: 화면 배율과 상관없이 실제 px 최소값 (WCAG 2.5.8 은 24px, 버튼은 32px · 구르기 44px · 공격 56px 이상) */
 @media (pointer:coarse){
-  .bar button,.box button,.box input{min-height:32px}
+  .bar button,.again button,.box button,.box input{min-height:32px}
   .join button{min-width:48px}
   .pad .roll{width:max(44px,calc(38 * var(--px)));height:max(44px,calc(38 * var(--px)))}
   .pad .atk{width:max(56px,calc(54 * var(--px)));height:max(56px,calc(54 * var(--px)))}

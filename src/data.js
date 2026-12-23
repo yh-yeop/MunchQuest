@@ -1,6 +1,7 @@
 // 몬스터 · 아이템 · 성장 표. 서버는 판정에, 클라이언트는 이름 · 그림에 쓴다.
 // 수치를 고칠 때는 이 파일만 고친다.
 export const TICK_HZ = 20;   // 서버 틱 (초당)
+export const PROTO = 2;       // 서버와 주고받는 말의 판. 서로 못 알아듣게 바꾸면 올린다 (옛 화면엔 새로 고침하라고 알림)
 
 export const PLAYER = {
   hp: 60, hpPerLvl: 8,

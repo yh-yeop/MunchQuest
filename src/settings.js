@@ -1,11 +1,13 @@
 // 설정 화면: 키 바꾸기 · 움직임 줄이기. 시작 화면의 상자와 바꿔 보인다.
 import { $, store } from './dom.js';
+import { showKey } from './who.js';
 import { ACTIONS, loadKeys, bindKey, keyLabel, DEFAULT_KEYS } from './keys.js';
 
 const KEYS_KEY = 'munch:keys', CALM_KEY = 'munch:calm';
 
 // renderer.opt.calm 을 켜고 끈다. 돌려주는 것: keys(동작 → 키, 입력이 읽음), capture(e)(키 바꾸는 중이면 그 키를 먹고 true), open(bool)
-export function createSettings(renderer) {
+// who: 기기 열쇠(who.js) — 있으면 이어하기 코드 칸도 보인다. playing(): 게임 중이면 코드를 바꾸지 않는다
+export function createSettings(renderer, { who = null, playing = () => false } = {}) {
   const keys = loadKeys(store.get(KEYS_KEY));
   let binding = null;   // 새 키를 기다리는 동작
   const nameOf = (a) => ACTIONS.find(([k]) => k === a)[1];
@@ -69,6 +71,19 @@ export function createSettings(renderer) {
     binding = null;
     render(a);
     return true;
+  }
+  if (who) {
+    $('codeRow').hidden = false;
+    const hide = () => { $('keyShow').textContent = '내 코드 보기'; $('keyForm').hidden = true; $('keyIn').value = ''; };
+    $('keyShow').addEventListener('click', () => { const on = $('keyShow').textContent !== '내 코드 보기'; hide(); if (!on) $('keyShow').textContent = showKey(who.key); });
+    $('keyPut').addEventListener('click', () => { hide(); $('keyForm').hidden = false; $('keyIn').focus(); });
+    $('keyForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (playing()) return;
+      if (who.use($('keyIn').value)) { hide(); say('코드를 넣었어요. 들어가면 그 캐릭터로 이어져요'); $('setClose').focus(); }
+      else say('코드 모양이 달라요. 4글자씩 세 묶음이에요 (0 · 1 · I · L · O 는 안 써요)');
+    });
+    $('setClose').addEventListener('click', hide);
   }
   $('btnSet').addEventListener('click', () => open(true));
   $('setClose').addEventListener('click', () => open(false));

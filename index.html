@@ -32,6 +32,10 @@
     <p class="net" id="net"></p>
     <pre class="dbg" id="dbg" hidden></pre>
     <p class="keys" id="keys">이동 WASD · 공격 J/Space (자동 조준) · 구르기 K/Shift · 소리 M · 나가기 Esc</p>
+    <div class="again" id="again" hidden role="status" aria-live="polite">
+      <p id="againMsg"></p>
+      <div class="row"><button type="button" id="againNow">지금 다시</button><button type="button" id="againLeave" class="ghost">나가기</button></div>
+    </div>
     <div class="pad">
       <button type="button" id="tRoll" class="roll" aria-label="구르기 (누르는 동안 무적)">구르기</button>
       <button type="button" id="tAtk" class="atk">공격</button>
@@ -41,21 +45,18 @@
   <div class="title" id="title">
     <div class="box">
       <h1>냠냠 원정대</h1>
-      <p class="sub">베타 플레이테스트 · 레벨은 접속 중에만 남아요</p>
+      <p class="sub" id="sub">베타 플레이테스트 · 레벨은 접속 중에만 남아요</p>
       <p class="mode" id="mode"></p>
       <label class="field">이름 <input id="name" maxlength="12" placeholder="손님" autocomplete="off"></label>
-      <div class="chans" id="chans" hidden>
-        <button type="button" data-ch="CH01">채널 1</button>
-        <button type="button" data-ch="CH02">채널 2</button>
-        <button type="button" data-ch="CH03">채널 3</button>
-      </div>
+      <button type="button" id="btnWorld" class="go" hidden>들어가기</button>
+      <label class="check" id="sharedRow" hidden><input type="checkbox" id="shared"> 같이 쓰는 PC예요 (탭을 닫으면 지우기)</label>
       <button type="button" id="btnHost">방 만들기</button>
       <form id="joinForm" class="join">
         <input id="code" maxlength="4" placeholder="코드" autocomplete="off" aria-label="방 코드">
         <button type="submit">참가</button>
       </form>
-      <button type="button" id="btnSolo" class="ghost">혼자 테스트 (봇 3 · 지연 150ms)</button>
-      <button type="button" id="btnSet" class="ghost">설정 (키 바꾸기 · 화면 흔들림)</button>
+      <button type="button" id="btnSolo" class="ghost">혼자 연습 (봇 3명)</button>
+      <button type="button" id="btnSet" class="ghost">설정</button>
       <p class="msg" id="msg" hidden role="status" aria-live="polite"></p>
     </div>
     <div class="box" id="settings" hidden role="dialog" aria-labelledby="setTitle">
@@ -64,6 +65,11 @@
       <div class="keylist" id="keyList"></div>
       <p class="sub" id="setStatus" role="status" aria-live="polite"></p>
       <label class="check"><input type="checkbox" id="calm"> 움직임 줄이기 (화면 흔들림 · 깜빡임 끄기)</label>
+      <div class="code" id="codeRow" hidden>
+        <p>이어하기 코드: 다른 기기에서 이 코드를 넣으면 내 캐릭터가 이어져요. 아는 사람은 누구나 들어올 수 있으니 남에게 보여 주지 마세요.</p>
+        <div class="row"><button type="button" id="keyShow" class="ghost">내 코드 보기</button><button type="button" id="keyPut" class="ghost">코드 넣기</button></div>
+        <form class="join" id="keyForm" hidden><input id="keyIn" maxlength="20" placeholder="ABCD-EFGH-JKMN" autocomplete="off" aria-label="이어하기 코드"><button type="submit">확인</button></form>
+      </div>
       <div class="row">
         <button type="button" id="keysReset" class="ghost">기본 키로</button>
         <button type="button" id="setClose">닫기</button>

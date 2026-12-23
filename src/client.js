@@ -3,10 +3,10 @@
 // 화면 효과에 쓸 사건(쏨 · 맞음 · 쓰러짐 · 드롭 …)은 events 에 쌓고 main 이 drain() 으로 가져간다.
 import { getMap, START_MAP } from './map.js';
 import { step, quant, lineOfSight, newBody, BODY_KEYS } from './sim.js';
-import { PLAYER, MOB_TYPES } from './data.js';
+import { PLAYER, MOB_TYPES, PROTO } from './data.js';
 
 export class Client {
-  constructor(conn, { name = '손님', now = () => performance.now(), onEvent = () => {} } = {}) {
+  constructor(conn, { name = '손님', key = null, now = () => performance.now(), onEvent = () => {} } = {}) {
     this.conn = conn;
     this.now = now;
     this.onEvent = onEvent;
@@ -35,7 +35,7 @@ export class Client {
     this.idle = false;
     conn.onMessage((m) => this.onMessage(m));
     conn.onClose(() => onEvent('closed'));
-    conn.send({ t: 'hello', name });
+    conn.send({ t: 'hello', v: PROTO, name, ...(key ? { key } : {}) });
   }
 
   emit(e) { this.events.push(e); if (this.events.length > 400) this.events.shift(); }
@@ -46,7 +46,7 @@ export class Client {
     if (m.t === 'welcome') {
       this.id = m.id;
       this.enterMap(m.map, m.body, m.last);
-      this.onEvent('welcome');
+      this.onEvent('welcome', this);
     } else if (m.t === 'map') {
       this.enterMap(m.map, m.body, m.last);
     } else if (m.t === 'roster') {
@@ -69,6 +69,8 @@ export class Client {
       this.rtt = this.rtt ? this.rtt * 0.8 + r * 0.2 : r;
     } else if (m.t === 'full') {
       this.onEvent('full');
+    } else if (m.t === 'bye') {
+      this.onEvent('bye', m.why);
     }
   }
 
