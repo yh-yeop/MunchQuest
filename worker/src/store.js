@@ -21,8 +21,8 @@ export class SqlStore {
   commit({ chars = [], world = null }) {
     this.st.transactionSync(() => {
       const moved = chars.filter((c) => this.names.get(c.who) !== c.nameKey);
-      // 이름을 서로 맞바꾸는 경우까지: 바뀌는 이름을 먼저 비운다
-      for (const c of moved) this.sql.exec('UPDATE chars SET name = ? WHERE who = ?', '\u0000' + c.who, c.who);
+      // 이름을 서로 맞바꾸는 경우까지: 바뀌는 이름을 먼저 비운다 (이름 꼴에는 ~ 가 없다)
+      for (const c of moved) this.sql.exec('UPDATE chars SET name = ? WHERE who = ?', '~' + c.who, c.who);
       for (const { who, nameKey, seen, ...rest } of chars) {
         const data = JSON.stringify(rest);
         if (this.names.get(who) === nameKey) this.sql.exec('UPDATE chars SET seen = ?, data = ? WHERE who = ?', seen, data, who);
