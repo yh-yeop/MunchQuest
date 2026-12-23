@@ -27,8 +27,10 @@ export function fakeClock() {
 }
 
 // 서버에 바로 붙는 가짜 접속 (동기). 받은 메시지를 모아 둔다
-export function rawPlayer(server, name = '손님') {
+// who: 캐릭터 주인 (Worker 가 기기 열쇠를 확인해 붙이는 값)
+export function rawPlayer(server, name = '손님', who = null) {
   const [a, b] = localPair({ schedule: (fn) => fn() });
+  if (who) a.who = who;
   const id = server.connect(a);
   const got = [];
   b.onMessage((m) => got.push(m));

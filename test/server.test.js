@@ -60,8 +60,10 @@ test('정상 속도(1/60초마다 입력 하나)의 입력은 밀리지 않고 �
     if (t % 10 === 3) continue;
     A.send(Array.from({ length: t % 10 === 4 ? 6 : 3 }, () => ({ dx: t % 40 < 20 ? 1 : -1 })));
     server.update();
-    assert.equal(A.p().queue.length, 0, `${t}틱: 대기열이 비어 있음`);
+    assert.ok(A.p().queue.length <= 6, `${t}틱: 몰려 온 것은 나눠 쓰되 1/10초치 넘게 밀리지 않는다 (${A.p().queue.length})`);
   }
+  server.update(); server.update();
+  assert.equal(A.p().queue.length, 0, '손을 떼면 바로 비워진다');
 });
 
 test('서버 틱이 늦거나 흔들려도 (Durable Object 타이머 · 뒤로 간 방장 탭) 정상 입력은 밀리지 않는다', () => {
@@ -77,9 +79,9 @@ test('서버 틱이 늦거나 흔들려도 (Durable Object 타이머 · 뒤로 �
     for (let k = 0; k < gap; k += 50) { input.upTo(clock + Math.min(gap, k + 50)); input.flush(); }   // 입력은 20Hz 로 계속 도착
     clock += gap;
     server.update();
-    // 느린 틱 1초 동안엔 남는 예산이 모이지 않아 입력 하나가 한 틱 기다릴 수는 있다. 쌓이지만 않으면 됨
+    // 몰려 온 입력은 나눠 쓰느라 조금(1/10초치) 남을 수 있다. 쌓이지만 않으면 됨
     // (틱 기준 예산이었다면 1초 틱에서 대기열이 꽉 차고 입력을 버렸다)
-    assert.ok(A.p().queue.length <= 1, `${clock.toFixed(0)}ms: 대기열 ${A.p().queue.length}`);
+    assert.ok(A.p().queue.length <= 6, `${clock.toFixed(0)}ms: 대기열 ${A.p().queue.length}`);
   }
 });
 
@@ -276,7 +278,8 @@ test('포털을 넘는 틱에 쏜 탄 사건이 빈 맵에 남았다가 나중�
   const m1 = getMap('meadow1'), p = A.p();
   server.moveTo(p, 'meadow1', { x: TS + 3, y: m1.entries.west.y });
   server.update();
-  A.send([{ a: 1, dx: -1 }, { dx: -1 }, { dx: -1 }, { dx: -1 }]);
+  p.x -= 1;   // 세 입력(한 틱 몫) 안에 넘도록 조금 더 붙여서
+  A.send([{ a: 1, dx: -1 }, { dx: -1 }, { dx: -1 }]);
   server.update();
   assert.equal(p.mapId, 'town');
   // 한참 뒤 B 가 초원으로

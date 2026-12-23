@@ -1,4 +1,4 @@
-// 권위 서버: 채널 하나 = 이 객체 하나 (그 채널의 마을 · 필드 맵 전부). 연결 방식과 무관 —
+// 권위 서버: 세계 하나 = 이 객체 하나 (마을 · 필드 맵 전부). 연결 방식과 무관 —
 // 방장 브라우저에서도, Cloudflare Durable Object 안에서도 같은 코드가 돈다.
 // 위치 · 피해 · 드롭 · 경험치는 전부 여기서 정한다. 클라이언트는 입력만 보낸다.
 // conn = { send(msg), onMessage(fn), onClose(fn), close() }
@@ -7,6 +7,7 @@ import { step, quant, hitsWall, lineOfSight, newBody } from './sim.js';
 import { TICK_HZ, PLAYER, MOBS, MOB_TYPES, MOB_RESPAWN, PACK_R, DROP_LIFE, expToNext, shareBonus } from './data.js';
 import { PLAYER_COLORS } from './palette.js';
 import { mobAI } from './mobs.js';
+import { MemoryStore } from './store.js';
 export { DASH_SPEED, DASH_T } from './mobs.js';
 
 export { TICK_HZ };
@@ -20,6 +21,12 @@ export const INPUT_RATE = 60 * 1.02;
 export const INPUT_BURST = 60;
 const MAX_ELAPSED = 1000;   // 틱이 오래 멈췄다 와도(빈 방) 이만큼만 친다
 const MAX_QUEUE = 60;
+// 클라이언트는 입력 6개(1/10초치)를 한 번에 보낸다. 온 즉시 다 써 버리면 남의 화면에선 한 틱 움직이고 한 틱 멈춰 보이므로
+// 한 틱에 3개(1/20초치)씩 쓰고, 조금 밀렸으면 4개씩 써서 따라잡는다. 이보다 많이 밀렸으면(와이파이가 끊겼다 온 것) 한꺼번에.
+const SPREAD_MAX = 18;
+const takeNow = (n, ms) => (n > SPREAD_MAX ? n : Math.max(n > 7 ? 4 : 3, Math.round(ms * 0.06)));   // ms: 지난 틱부터 흐른 시간 (늦은 틱은 그만큼 더)
+export const IDLE_KICK = 600;     // 이만큼(초) 아무 입력이 없으면 내보낸다. 켜 둔 탭이 자리와 무료 한도를 먹지 않게
+const HELLO_WAIT = 10;            // 연결만 하고 이만큼(초) 인사가 없으면 끊는다
 const KEYFRAME = TICK_HZ;   // 몬스터는 바뀐 것만 보내다가 1초마다 한 번 전부 (어긋나도 스스로 바로잡게)
 const MOB_STATE = { idle: 0, move: 1, wind: 2, dash: 3, rest: 4 };
 
@@ -29,9 +36,12 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Server {
   // now: 입력 예산에 쓰는 시계(ms). 실제 서버는 진짜 시계를 넘긴다. 없으면 틱마다 1/20초씩 가는 가짜 시계 (테스트 · 결정적)
-  constructor({ maxPlayers = 30, rand = Math.random, now = null, deltaMobs = true } = {}) {
+  constructor({ maxPlayers = 50, rand = Math.random, now = null, deltaMobs = true, store = new MemoryStore() } = {}) {
     this.players = new Map();   // id → 플레이어
     this.conns = new Map();
+    this.byWho = new Map();     // 캐릭터 주인(who) → 지금 접속한 id. 캐릭터 하나에 접속 하나
+    this.waiting = new Map();   // 아직 인사(hello) 안 한 연결 id → 기다린 시간(초)
+    this.store = store;
     this.zones = new Map();     // 맵 id → { map, mobs, bullets, spores, ev }
     this.tick = 0;
     this.joined = 0;
@@ -64,6 +74,7 @@ export class Server {
   connect(conn) {
     const id = 'p' + (++this.pid).toString(36) + Math.random().toString(36).slice(2, 5);   // 번호는 다시 쓰지 않는다 (겹치면 남의 연결을 덮어씀)
     this.conns.set(id, conn);
+    this.waiting.set(id, 0);
     conn.onMessage((m) => this.onMessage(id, m));
     conn.onClose(() => this.leave(id));
     return id;
@@ -74,19 +85,13 @@ export class Server {
     if (!conn || !m || typeof m !== 'object') return;
     if (m.t === 'hello') {
       if (this.players.has(id)) return;
-      if (this.players.size >= this.maxPlayers) { conn.send({ t: 'full' }); conn.close(); return; }
-      const map = getMap(START_MAP);
-      const at = this.spawnPoint(map);
-      const p = { ...newBody(at.x, at.y), id, name: cleanName(m.name), color: PLAYER_COLORS[this.joined++ % PLAYER_COLORS.length],
-        mapId: map.id, last: 0, queue: [], budget: INPUT_BURST, hp: PLAYER.hp, maxhp: PLAYER.hp, lvl: 1, exp: 0, coins: 0, bag: {},
-        inv: 0, calm: 0, down: 0, drops: new Map(), dirty: true, notes: [], needFull: true };
-      this.players.set(id, p);
-      this.zone(map.id);
-      conn.send({ t: 'welcome', id, map: map.id, body: this.body(p), last: 0 });
-      this.broadcast({ t: 'roster', players: this.roster() });
+      // conn.who: 캐릭터 주인. 연결을 받은 쪽(Worker)이 기기 열쇠를 확인해 붙인다 — 메시지에 적힌 값은 믿지 않는다. 없으면 손님(저장 안 함)
+      if (this.players.size >= this.maxPlayers && !this.byWho.has(conn.who)) { conn.send({ t: 'full' }); conn.close(); return; }
+      this.enter(id, conn, cleanName(m.name));
     } else if (m.t === 'input' && Array.isArray(m.inputs)) {
       const p = this.players.get(id);
       if (!p) return;
+      p.idle = 0;
       for (const i of m.inputs.length > MAX_QUEUE ? m.inputs.slice(-MAX_QUEUE) : m.inputs) {   // 어차피 뒤 60개만 남는다 (방장 모드엔 메시지 크기 제한이 없음)
         if (!i || !Number.isFinite(i.seq) || i.seq <= p.last) continue;
         p.queue.push({ seq: i.seq, dx: quant(i.dx), dy: quant(i.dy), a: i.a ? 1 : 0, r: i.r ? 1 : 0, tg: typeof i.tg === 'string' ? i.tg.slice(0, 10) : null });
@@ -97,9 +102,50 @@ export class Server {
     }
   }
 
+  // 들어오기: 저장된 캐릭터가 있으면 그 자리 그대로, 없으면 마을에서 새로
+  enter(id, conn, name) {
+    this.waiting.delete(id);
+    const who = conn.who || null;
+    // 같은 캐릭터가 다른 곳에 접속해 있으면 그쪽을 내보낸다 (먼저 저장하고 나서 읽는다)
+    if (who && this.byWho.has(who)) this.kick(this.byWho.get(who), 'replaced');
+    const c = who && this.store.load(who);
+    const map = getMap(c ? c.map : START_MAP);
+    const at = c && c.map === map.id && !hitsWall(map, c.x, c.y) ? { x: c.x, y: c.y } : this.spawnPoint(map);
+    const lvl = c ? c.lvl : 1, maxhp = PLAYER.hp + PLAYER.hpPerLvl * (lvl - 1);
+    const p = { ...newBody(at.x, at.y), id, who, name, color: PLAYER_COLORS[c ? c.color : this.joined++ % PLAYER_COLORS.length],
+      mapId: map.id, last: 0, queue: [], budget: INPUT_BURST, hp: c ? Math.min(maxhp, Math.max(1, c.hp)) : maxhp, maxhp, lvl, exp: c ? c.exp : 0, coins: c ? c.coins : 0, bag: c ? c.bag : {},
+      inv: c ? 1.5 : 0, calm: 0, down: 0, idle: 0, drops: new Map(), dirty: true, notes: [], needFull: true };
+    this.players.set(id, p);
+    if (who) { this.byWho.set(who, id); this.save(p); }
+    this.zone(map.id);
+    conn.send({ t: 'welcome', id, map: map.id, body: this.body(p), last: 0, back: c ? 1 : 0 });
+    this.broadcast({ t: 'roster', players: this.roster() });
+  }
+
+  // 저장할 것만. 쓰러진 채로 나가면 마을에서 다시
+  save(p) {
+    if (!p.who) return;
+    const town = p.down > 0 ? getMap(START_MAP) : null;
+    this.store.save({ who: p.who, name: p.name, color: Math.max(0, PLAYER_COLORS.indexOf(p.color)), map: town ? town.id : p.mapId,
+      x: town ? town.start.x : p.x, y: town ? town.start.y : p.y, hp: town ? p.maxhp : p.hp, lvl: p.lvl, exp: p.exp, coins: p.coins, bag: p.bag });
+  }
+
   leave(id) {
     this.conns.delete(id);
-    if (this.players.delete(id)) this.broadcast({ t: 'roster', players: this.roster() });
+    this.waiting.delete(id);
+    const p = this.players.get(id);
+    if (!p) return;
+    this.save(p);
+    if (p.who && this.byWho.get(p.who) === id) this.byWho.delete(p.who);
+    this.players.delete(id);
+    this.broadcast({ t: 'roster', players: this.roster() });
+  }
+
+  // 이유를 알려 주고 내보낸다. 클라이언트는 bye 를 받으면 저절로 다시 붙지 않는다 (두 탭이 서로 끝없이 밀어내지 않게)
+  kick(id, why) {
+    const conn = this.conns.get(id);
+    this.leave(id);
+    if (conn) { conn.send({ t: 'bye', why }); conn.close(); }
   }
 
   body(p) { return { x: p.x, y: p.y, fx: p.fx, cd: p.cd, roll: p.roll, rcd: p.rcd, rdx: p.rdx, rdy: p.rdy }; }
@@ -121,6 +167,8 @@ export class Server {
     const t = this.now();
     this.elapsed = Math.min(MAX_ELAPSED, Math.max(0, t - this.lastT));
     this.lastT = t;
+    for (const [id, w] of this.waiting) { if (w >= HELLO_WAIT) this.kick(id, 'idle'); else this.waiting.set(id, w + this.elapsed / 1000); }
+    for (const p of [...this.players.values()]) { p.idle += this.elapsed / 1000; if (p.idle >= IDLE_KICK) this.kick(p.id, 'idle'); }
     for (const p of this.players.values()) this.updatePlayer(p);
     const active = new Set();
     for (const p of this.players.values()) active.add(p.mapId);
@@ -150,7 +198,8 @@ export class Server {
       return;
     }
     const map = getMap(p.mapId);
-    while (p.queue.length && p.budget >= 1) {
+    const keep = p.queue.length - takeNow(p.queue.length, this.elapsed);
+    while (p.queue.length > Math.max(0, keep) && p.budget >= 1) {
       const i = p.queue.shift();
       if (i.seq <= p.last) continue;
       const fired = step(map, p, i);
