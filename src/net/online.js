@@ -35,7 +35,7 @@ export class Online {
       if (e === 'bye' || e === 'full') { bye = e === 'full' ? 'full' : x; this.stop(bye); }
       else if (e === 'closed') { if (!bye) this.lost(turn); }
       else if (e === 'welcome') { this.client = x; this.s = 'on'; this.been = true; this.tries = 0; this.emit(); }
-      else this.onEvent(e);
+      else this.onEvent(e, x);
     });
   }
 
@@ -82,5 +82,8 @@ export const WHY = {
   idle: '10분 동안 가만히 있어서 쉬러 나왔어요. 다시 들어오면 이어져요',
   full: '지금은 세계가 꽉 찼어요. 조금 뒤에 다시 와 주세요',
   quota: '오늘 서버가 쓸 수 있는 만큼을 다 썼어요. 아침 9시에 다시 열려요',
+  name: '이미 다른 사람이 쓰는 이름이에요. 다른 이름을 골라 주세요',
+  badname: '그 이름은 쓸 수 없어요. 다른 이름을 골라 주세요',
+  save: '서버가 저장을 못 하고 있어서 잠깐 닫았어요. 조금 뒤에 다시 와 주세요',
   old: '새 버전이 나왔어요. 새로 고침하면 돼요',
 };

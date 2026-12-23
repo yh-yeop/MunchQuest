@@ -18,6 +18,7 @@ export const mobAI = {
 
   updateMob(z, m, here) {
     const def = m.def;
+    if (def.ai === 'boss') { this.updateBoss(z, m, here); return; }
     if (m.dead) {
       m.dead -= TDT;
       if (m.dead <= 0) Object.assign(m, { dead: 0, hp: def.hp, x: m.hx, y: m.hy, kx: 0, ky: 0, state: 'idle', t: 1, target: null, stun: 0, calm: 0 });

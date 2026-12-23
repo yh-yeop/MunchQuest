@@ -3,7 +3,7 @@
 // 화면 효과에 쓸 사건(쏨 · 맞음 · 쓰러짐 · 드롭 …)은 events 에 쌓고 main 이 drain() 으로 가져간다.
 import { getMap, START_MAP } from './map.js';
 import { step, quant, lineOfSight, newBody, BODY_KEYS } from './sim.js';
-import { PLAYER, MOB_TYPES, PROTO } from './data.js';
+import { PLAYER, MOB_TYPES, PROTO, aimY } from './data.js';
 
 export class Client {
   constructor(conn, { name = '손님', key = null, now = () => performance.now(), onEvent = () => {} } = {}) {
@@ -21,7 +21,9 @@ export class Client {
     this.others = new Map(); // id → { buf: [{t, x, y}], x, y, fx, moving, hp, maxhp, lvl, down, inv, roll }
     this.mobs = new Map();   // id → { buf, x, y, lx, ly, type, hp, state, fx }
     this.roster = new Map();
-    this.stats = { lvl: 1, exp: 0, need: 35, coins: 0, bag: {} };
+    this.stats = { lvl: 1, exp: 0, need: 35, coins: 0, bag: {}, day: null };
+    this.fightEnd = 0;       // 내 도전이 끝나는 시각 (0: 도전 중 아님)
+    this.board = null;
     this.events = [];
     this.later = [];         // 보간 지연만큼 늦춰 보여 줄 사건 (다른 사람이 쏜 탄)
     this.predict = true;
@@ -45,6 +47,8 @@ export class Client {
     if (!m || typeof m !== 'object') return;
     if (m.t === 'welcome') {
       this.id = m.id;
+      this.name = m.name;
+      this.back = m.back;
       this.enterMap(m.map, m.body, m.last);
       this.onEvent('welcome', this);
     } else if (m.t === 'map') {
@@ -56,14 +60,21 @@ export class Client {
     } else if (m.t === 'snap') {
       if (m.map === this.mapId) this.onSnap(m);
     } else if (m.t === 'me') {
-      this.stats = { lvl: m.lvl, exp: m.exp, need: m.need, coins: m.coins, bag: m.bag };
+      this.stats = { lvl: m.lvl, exp: m.exp, need: m.need, coins: m.coins, bag: m.bag, day: m.day };
+      this.fightEnd = m.day?.fight ? this.now() + m.day.fight * 1000 : 0;
       for (const n of m.notes || []) {
         if (n[0] === 'drop') this.emit({ k: 'drop', id: n[1], item: n[2], x: n[3], y: n[4], fromX: n[5], fromY: n[6] });
         else if (n[0] === 'pick') this.emit({ k: 'pick', id: n[1], item: n[2], n: n[3] });
         else if (n[0] === 'gone') this.emit({ k: 'gone', id: n[1] });
         else if (n[0] === 'exp') this.emit({ k: 'exp', n: n[1] });
+        else if (n[0] !== undefined) this.emit({ k: n[0], a: n[1], b: n[2] });   // 냄비 · 도전 (ate, left, fight, end, tired, prize)
       }
       this.onEvent('stats');
+    } else if (m.t === 'board') {
+      this.board = m;
+      this.onEvent('board', m);
+    } else if (m.t === 'news') {
+      this.onEvent('news', m);
     } else if (m.t === 'pong') {
       const r = this.now() - m.c;
       this.rtt = this.rtt ? this.rtt * 0.8 + r * 0.2 : r;
@@ -117,15 +128,15 @@ export class Client {
     if (whole) { for (const id of [...this.others.keys()]) if (!seen.has(id)) this.others.delete(id); }
     else stay(this.others, seen, t);
     const alive = new Set();
-    for (const [id, kind, x, y, hp, state, fx, dir] of m.mobs || []) {
+    for (const [id, kind, x, y, hp, state, fx, dir, part] of m.mobs || []) {
       const type = MOB_TYPES[kind];
       alive.add(id);
       let o = this.mobs.get(id);
       if (!o) { o = { buf: [], x, y, type, fx }; this.mobs.set(id, o); }
       o.buf.push({ t, x, y });
       while (o.buf.length > 2 && o.buf[1].t < t - 1000) o.buf.shift();
-      if (state === 2 && o.state !== 2 && o.state !== undefined) this.emit({ k: 'wind', mob: id, type, x, y });   // 공격 준비 (경고 표시 · 소리)
-      Object.assign(o, { lx: x, ly: y, hp, state, sfx: fx, dir: dir ?? null });
+      if (state === 2 && o.state !== 2 && o.state !== undefined) this.emit({ k: 'wind', mob: id, type, x, y, part });   // 공격 준비 (경고 표시 · 소리)
+      Object.assign(o, { lx: x, ly: y, hp, state, sfx: fx, dir: dir ?? null, part });
     }
     if (whole) { for (const id of [...this.mobs.keys()]) if (!alive.has(id)) this.mobs.delete(id); }
     else stay(this.mobs, alive, t);
@@ -159,6 +170,15 @@ export class Client {
       this.emit({ k: 'hurt', who: e[1], mine: e[1] === this.id, dmg: e[2] });
     } else if (k === 'down') {
       this.emit({ k: 'down', who: e[1], mine: e[1] === this.id });
+    } else if (k === 'part') {
+      this.emit({ k: 'part', i: e[1], names: e[2], x: e[3], y: e[4] });
+      if (e[1] === 2) this.mobs.delete('boss');
+    } else if (k === 'born') {
+      this.emit({ k: 'born', n: e[1] });
+    } else if (k === 'stomp') {
+      this.emit({ k: 'stomp', x: e[1], y: e[2] });
+    } else if (k === 'saved') {
+      this.emit({ k: 'saved', who: e[1], mine: e[1] === this.id, name: e[2] });
     } else if (k === 'lvl') {
       this.emit({ k: 'lvl', who: e[1], mine: e[1] === this.id, lvl: e[2] });
     }
@@ -187,7 +207,7 @@ export class Client {
     const me = this.me, ox = me.x, oy = me.y - 8;
     let best = null, bd = PLAYER.range;
     for (const [id, m] of this.mobs) {
-      const mx = m.lx ?? m.x, my = (m.ly ?? m.y) - 4;
+      const mx = m.lx ?? m.x, my = (m.ly ?? m.y) - aimY(m.type);
       const d = Math.hypot(mx - ox, my - oy);
       if (d < bd && lineOfSight(this.map, ox, oy, mx, my)) { bd = d; best = id; }
     }
@@ -217,7 +237,7 @@ export class Client {
       const m = i.tg && this.mobs.get(i.tg);
       let vx = me.fx * PLAYER.bulletSpeed, vy = 0;
       if (m) {
-        const ax = m.x - ox, ay = m.y - 4 - oy, d = Math.hypot(ax, ay) || 1;
+        const ax = m.x - ox, ay = m.y - aimY(m.type) - oy, d = Math.hypot(ax, ay) || 1;
         vx = ax / d * PLAYER.bulletSpeed; vy = ay / d * PLAYER.bulletSpeed;
       }
       this.emit({ k: 'shot', who: this.id, mine: true, x: ox, y: oy, vx, vy });
@@ -231,6 +251,8 @@ export class Client {
     this.outbox = [];
   }
 
+  askBoard() { this.conn.send({ t: 'board' }); }
+  pot(what) { this.conn.send({ t: 'pot', do: what }); }
   ping() { this.conn.send({ t: 'ping', c: this.now() }); }
 
   // 이번 프레임에 그릴 것들
@@ -260,7 +282,7 @@ export class Client {
       const mx = s.x - o.x;
       o.moving = Math.abs(mx) + Math.abs(s.y - o.y) > 0.05;
       o.x = s.x; o.y = s.y;
-      mobs.push({ id, type: o.type, x: o.x, y: o.y, hp: o.hp, state: o.state, fx: o.sfx || 1, moving: o.moving, dir: o.dir });
+      mobs.push({ id, type: o.type, x: o.x, y: o.y, hp: o.hp, state: o.state, fx: o.sfx || 1, moving: o.moving, dir: o.dir, part: o.part });
     }
     return { players, mobs };
   }

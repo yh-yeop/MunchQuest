@@ -24,3 +24,26 @@ export class DurableResponse extends Real {
   }
 }
 export function installGlobals() { globalThis.WebSocketPair = WebSocketPair; globalThis.Response = DurableResponse; }
+
+// 저장소 흉내: node:sqlite 위에 ctx.storage.sql.exec · transactionSync 만. file 을 주면 파일에 남는다 (서버를 껐다 켜 보기)
+export async function sqlState(file = ':memory:') {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(file);
+  const stat = { rows: 0 };
+  const storage = {
+    sql: {
+      exec(q, ...a) {
+        if (/^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT)/i.test(q)) throw new Error('진짜에서는 sql.exec 로 트랜잭션을 못 연다');
+        const s = db.prepare(q);
+        if (/^\s*SELECT/i.test(q)) { const r = s.all(...a).map((x) => ({ ...x })); return { toArray: () => r }; }
+        stat.rows += Number(s.run(...a).changes);
+        return { toArray: () => [] };
+      },
+    },
+    transactionSync(f) {
+      db.exec('BEGIN');
+      try { const r = f(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+    },
+  };
+  return { storage, stat, close: () => db.close() };
+}

@@ -4,10 +4,13 @@
 // conn = { send(msg), onMessage(fn), onClose(fn), close() }
 import { getMap, portalAt, START_MAP, TS, isSolid } from './map.js';
 import { step, quant, hitsWall, lineOfSight, newBody } from './sim.js';
-import { TICK_HZ, PROTO, PLAYER, MOBS, MOB_TYPES, MOB_RESPAWN, PACK_R, DROP_LIFE, expToNext, shareBonus } from './data.js';
+import { TICK_HZ, PROTO, PLAYER, MOBS, MOB_TYPES, MOB_RESPAWN, PACK_R, DROP_LIFE, aimY, expToNext, shareBonus } from './data.js';
 import { PLAYER_COLORS } from './palette.js';
 import { mobAI } from './mobs.js';
 import { MemoryStore } from './store.js';
+import { bossAI } from './boss.js';
+import { worldLife, newWorld, newDay, dayOf } from './world.js';
+import { cleanName, nameKey, nameOk } from './names.js';
 export { DASH_SPEED, DASH_T } from './mobs.js';
 
 export { TICK_HZ };
@@ -26,22 +29,30 @@ const MAX_QUEUE = 60;
 const SPREAD_MAX = 18;
 const takeNow = (n, ms) => (n > SPREAD_MAX ? n : Math.max(n > 7 ? 4 : 3, Math.round(ms * 0.06)));   // ms: 지난 틱부터 흐른 시간 (늦은 틱은 그만큼 더)
 export const IDLE_KICK = 600;     // 이만큼(초) 아무 입력이 없으면 내보낸다. 켜 둔 탭이 자리와 무료 한도를 먹지 않게
+const NEW_PER_DAY = 300;
 const HELLO_WAIT = 10;            // 연결만 하고 이만큼(초) 인사가 없으면 끊는다
 const KEYFRAME = TICK_HZ;   // 몬스터는 바뀐 것만 보내다가 1초마다 한 번 전부 (어긋나도 스스로 바로잡게)
 const MOB_STATE = { idle: 0, move: 1, wind: 2, dash: 3, rest: 4 };
 
-const cleanName = (s) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 12) : '') || '손님';
 const r1 = (v) => Math.round(v * 10) / 10;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Server {
   // now: 입력 예산에 쓰는 시계(ms). 실제 서버는 진짜 시계를 넘긴다. 없으면 틱마다 1/20초씩 가는 가짜 시계 (테스트 · 결정적)
-  constructor({ maxPlayers = 50, rand = Math.random, now = null, deltaMobs = true, store = new MemoryStore(), idleKick = IDLE_KICK } = {}) {
+  constructor({ maxPlayers = 50, rand = Math.random, now = null, deltaMobs = true, store = new MemoryStore(), idleKick = IDLE_KICK, wall = Date.now, needWho = false } = {}) {
     this.players = new Map();   // id → 플레이어
     this.conns = new Map();
     this.byWho = new Map();     // 캐릭터 주인(who) → 지금 접속한 id. 캐릭터 하나에 접속 하나
     this.waiting = new Map();   // 아직 인사(hello) 안 한 연결 id → 기다린 시간(초)
     this.store = store;
+    this.wall = wall;           // 진짜 날짜 · 시각 (하루 셈, 소식 시각)
+    this.needWho = needWho;     // 주인을 모르는 접속은 받지 않는다 (진짜 서버)
+    this.world = store.world() || newWorld();
+    this.worldDirty = false;
+    this.gone = new Map();      // 나갔는데 아직 못 적은 캐릭터 who → 저장본
+    this.failing = 0;           // 저장이 안 되기 시작한 시각 (0: 잘 되는 중)
+    this.saveT = 0;
+    this.newbies = { k: 0, n: 0 };
     this.idleKick = idleKick;   // 0: 내보내지 않음 (방장 브라우저 · 혼자 연습)
     this.zones = new Map();     // 맵 id → { map, mobs, bullets, spores, ev }
     this.tick = 0;
@@ -67,6 +78,7 @@ export class Server {
         z.mobs.set(mid, { id: mid, type: s.type, def, hx: s.x, hy: s.y, x: s.x, y: s.y, hp: def.hp, vx: 0, vy: 0, kx: 0, ky: 0, fx: 1,
           state: 'idle', t: this.rand() * 2, stun: 0, target: null, dmgBy: new Map(), dead: 0, calm: 0, ax: 0, ay: 0, shotT: 1 + this.rand() * 2 });
       }
+      if (map.boss) z.mobs.set('boss', this.makeBoss(map.boss));
       this.zones.set(map.id, z);
     }
     return z;
@@ -89,6 +101,8 @@ export class Server {
       if (m.v !== undefined && m.v !== PROTO) { this.kick(id, 'old'); return; }
       // conn.who: 캐릭터 주인. 연결을 받은 쪽(Worker)이 기기 열쇠를 확인해 붙인다 — 메시지에 적힌 값은 믿지 않는다. 없으면 손님(저장 안 함)
       if (this.players.size >= this.maxPlayers && !this.byWho.has(conn.who)) { conn.send({ t: 'full' }); conn.close(); return; }
+      if (this.needWho && !conn.who) { this.kick(id, 'old'); return; }
+      if (this.failing) { this.kick(id, 'save'); return; }
       this.enter(id, conn, cleanName(m.name));
     } else if (m.t === 'input' && Array.isArray(m.inputs)) {
       const p = this.players.get(id);
@@ -99,37 +113,65 @@ export class Server {
         p.queue.push({ seq: i.seq, dx: quant(i.dx), dy: quant(i.dy), a: i.a ? 1 : 0, r: i.r ? 1 : 0, tg: typeof i.tg === 'string' ? i.tg.slice(0, 10) : null });
       }
       if (p.queue.length > MAX_QUEUE) p.queue.splice(0, p.queue.length - MAX_QUEUE);
+    } else if (m.t === 'pot') {
+      const p = this.players.get(id);
+      if (p) { p.idle = 0; this.pot(p, m.do); }
+    } else if (m.t === 'board') {
+      const p = this.players.get(id);
+      if (p && !(p.boardT > 0)) { p.boardT = 1; this.sendBoard(p, p.since); }
     } else if (m.t === 'ping') {
       conn.send({ t: 'pong', c: m.c });
     }
   }
 
   // 들어오기: 저장된 캐릭터가 있으면 그 자리 그대로, 없으면 마을에서 새로
-  enter(id, conn, name) {
+  enter(id, conn, asked) {
     this.waiting.delete(id);
     const who = conn.who || null;
     // 같은 캐릭터가 다른 곳에 접속해 있으면 그쪽을 내보낸다 (먼저 저장하고 나서 읽는다)
     if (who && this.byWho.has(who)) this.kick(this.byWho.get(who), 'replaced');
-    const c = who && this.store.load(who);
-    const map = getMap(c ? c.map : START_MAP);
+    const c = who && (this.gone.get(who) || this.store.load(who));
+    const named = this.nameFor(who, asked, c);
+    if (named.why) { this.kick(id, named.why); return; }
+    if (who && !c && !this.roomForNew()) { this.kick(id, 'full'); return; }
+    const map = getMap(c ? c.map : START_MAP), wall = this.wall();
     const at = c && c.map === map.id && !hitsWall(map, c.x, c.y) ? { x: c.x, y: c.y } : this.spawnPoint(map);
     const lvl = c ? c.lvl : 1, maxhp = PLAYER.hp + PLAYER.hpPerLvl * (lvl - 1);
-    const p = { ...newBody(at.x, at.y), id, who, name, color: PLAYER_COLORS[c ? c.color : this.joined++ % PLAYER_COLORS.length],
-      mapId: map.id, last: 0, queue: [], budget: INPUT_BURST, hp: c ? Math.min(maxhp, Math.max(1, c.hp)) : maxhp, maxhp, lvl, exp: c ? c.exp : 0, coins: c ? c.coins : 0, bag: c ? c.bag : {},
-      inv: c ? 1.5 : 0, calm: 0, down: 0, idle: 0, drops: new Map(), dirty: true, notes: [], needFull: true };
+    const colorNo = c ? c.color : this.joined++ % PLAYER_COLORS.length;
+    // cid: 날이 지나도 같은 사람을 가리키는 번호 (손님은 접속 번호)
+    const p = { ...newBody(at.x, at.y), id, who, cid: who || id, name: named.name, nameKey: nameKey(named.name), colorNo, color: PLAYER_COLORS[colorNo] || PLAYER_COLORS[0],
+      mapId: map.id, last: 0, queue: [], budget: INPUT_BURST, hp: c ? Math.min(maxhp, Math.max(1, c.hp)) : maxhp, maxhp, lvl, exp: c ? c.exp : 0, coins: c ? c.coins : 0, bag: c ? { ...c.bag } : {},
+      day: c?.day || newDay(dayOf(wall)), bowl: c?.bowl || null, ate: c?.ate || null, parts: c?.parts || 0, fight: c?.fight || 0, dealt: c?.dealt || 0,
+      inv: c ? 1.5 : 0, calm: 0, down: 0, idle: 0, rest: 0, tired: 0, boardT: 0, since: c ? c.seen : wall, fresh: !c, drops: new Map(), dirty: true, notes: [], needFull: true };
     this.players.set(id, p);
-    if (who) { this.byWho.set(who, id); this.save(p); }
+    if (who) this.byWho.set(who, id);
     this.zone(map.id);
-    conn.send({ t: 'welcome', id, map: map.id, body: this.body(p), last: 0, back: c ? 1 : 0 });
+    conn.send({ t: 'welcome', id, map: map.id, body: this.body(p), last: 0, back: c ? 1 : 0, name: p.name });
+    this.sendBoard(p, p.since);
     this.broadcast({ t: 'roster', players: this.roster() });
+    this.commit();
   }
 
-  // 저장할 것만. 쓰러진 채로 나가면 마을에서 다시
-  save(p) {
-    if (!p.who) return;
-    const town = p.down > 0 ? getMap(START_MAP) : null;
-    this.store.save({ who: p.who, name: p.name, color: Math.max(0, PLAYER_COLORS.indexOf(p.color)), map: town ? town.id : p.mapId,
-      x: town ? town.start.x : p.x, y: town ? town.start.y : p.y, hp: town ? p.maxhp : p.hp, lvl: p.lvl, exp: p.exp, coins: p.coins, bag: p.bag });
+  // 이름은 세계에서 하나. 주인이 있는 캐릭터만 따진다 (손님은 겹쳐도 됨 — 방장 브라우저 · 봇)
+  nameFor(who, asked, c) {
+    if (!who) return { name: asked || '손님' };
+    const free = (n) => { const k = nameKey(n), o = this.ownerOf(k); return nameOk(n) && (o === null || o === who); };
+    if (c) return { name: asked && asked !== c.name && free(asked) ? asked : c.name };   // 새 이름이 안 되면 쓰던 이름 그대로
+    if (asked) return nameOk(asked) ? (free(asked) ? { name: asked } : { why: 'name' }) : { why: 'badname' };
+    for (;;) { const n = `손님${100 + Math.floor(this.rand() * 9900)}`; if (free(n)) return { name: n }; }
+  }
+  ownerOf(key) {
+    for (const p of this.players.values()) if (p.who && p.nameKey === key) return p.who;
+    for (const c of this.gone.values()) if (c.nameKey === key) return c.who;
+    const o = this.store.owner(key);
+    if (o && (this.byWho.has(o) || this.gone.has(o))) return null;   // 방금 이름을 바꿔서 비었다
+    return o;
+  }
+  // 하루에 새로 생기는 캐릭터 수를 막아 둔다 (장난으로 저장소를 채우지 못하게)
+  roomForNew() {
+    const k = dayOf(this.wall());
+    if (this.newbies.k !== k) this.newbies = { k, n: 0 };
+    return this.newbies.n++ < NEW_PER_DAY;
   }
 
   leave(id) {
@@ -137,9 +179,10 @@ export class Server {
     this.waiting.delete(id);
     const p = this.players.get(id);
     if (!p) return;
-    this.save(p);
+    if (p.who) this.gone.set(p.who, { ...this.charOf(p), seen: this.wall() });
     if (p.who && this.byWho.get(p.who) === id) this.byWho.delete(p.who);
     this.players.delete(id);
+    this.commit();
     this.broadcast({ t: 'roster', players: this.roster() });
   }
 
@@ -180,13 +223,18 @@ export class Server {
     for (const z of this.zones.values()) if (!active.has(z.id) && (z.ev.length || z.bullets.length || z.spores.length)) { z.ev = []; z.bullets = []; z.spores = []; }
     for (const p of this.players.values()) {
       if (!p.dirty && !p.notes.length) continue;
-      this.conns.get(p.id)?.send({ t: 'me', lvl: p.lvl, exp: p.exp, need: expToNext(p.lvl), coins: p.coins, bag: p.bag, notes: p.notes });
+      this.conns.get(p.id)?.send({ t: 'me', lvl: p.lvl, exp: p.exp, need: expToNext(p.lvl), coins: p.coins, bag: p.bag, notes: p.notes, day: this.dayFor(p) });
       p.dirty = false; p.notes = [];
     }
+    this.savePulse();
   }
 
   updatePlayer(p) {
     p.budget = Math.min(INPUT_BURST, p.budget + this.elapsed / 1000 * INPUT_RATE);
+    if (p.boardT > 0) p.boardT -= TDT;
+    if (p.tired > 0) p.tired -= TDT;
+    if (p.rest > 0) p.rest -= TDT;
+    if (p.fight > 0 && (p.fight -= TDT) <= 0) { p.fight = TDT; this.endFight(p, this.zone(p.mapId)); }
     if (p.down > 0) {
       // 쓰러진 동안 온 입력은 확인만 하고 버린다
       for (const i of p.queue) p.last = Math.max(p.last, i.seq);
@@ -219,7 +267,7 @@ export class Server {
   // ---------- 공격 ----------
   findTarget(z, p, tg) {
     const ox = p.x, oy = p.y - 8;
-    const ok = (m) => m && !m.dead && Math.hypot(m.x - ox, m.y - 4 - oy) <= PLAYER.range && lineOfSight(z.map, ox, oy, m.x, m.y - 4);
+    const ok = (m) => m && !m.dead && Math.hypot(m.x - ox, m.y - aimY(m.type) - oy) <= PLAYER.range && lineOfSight(z.map, ox, oy, m.x, m.y - aimY(m.type));
     const want = tg && z.mobs.get(tg);
     if (ok(want)) return want;
     let best = null, bd = Infinity;
@@ -238,8 +286,8 @@ export class Server {
     let vx = p.fx * PLAYER.bulletSpeed, vy = 0;
     if (m) {
       // 앞질러 겨냥: 날아가는 시간만큼 움직일 곳의 80%
-      const t = Math.hypot(m.x - ox, m.y - 4 - oy) / PLAYER.bulletSpeed;
-      const ax = m.x + m.vx * t * 0.8 - ox, ay = m.y - 4 + m.vy * t * 0.8 - oy, d = Math.hypot(ax, ay) || 1;
+      const h = aimY(m.type), t = Math.hypot(m.x - ox, m.y - h - oy) / PLAYER.bulletSpeed;
+      const ax = m.x + m.vx * t * 0.8 - ox, ay = m.y - h + m.vy * t * 0.8 - oy, d = Math.hypot(ax, ay) || 1;
       vx = ax / d * PLAYER.bulletSpeed; vy = ay / d * PLAYER.bulletSpeed;
     }
     // 몸 방향(p.fx)은 바꾸지 않는다 — 예측과 어긋나지 않게 (보이는 방향은 클라이언트가 탄 방향으로)
@@ -248,6 +296,7 @@ export class Server {
   }
 
   hitMob(z, m, p, b) {
+    if (m.def.ai === 'boss') { this.hitBoss(z, m, p); return; }
     const base = PLAYER.dmg + (p.lvl - 1) * PLAYER.dmgPerLvl;
     const crit = this.rand() < PLAYER.crit;
     const dmg = Math.max(1, Math.round(base * (1 + (this.rand() * 2 - 1) * PLAYER.spread) * (crit ? PLAYER.critMul : 1)));
@@ -309,7 +358,8 @@ export class Server {
     p.inv = PLAYER.inv;
     p.calm = 0;
     z.ev.push(['hurt', p.id, dmg]);
-    if (p.hp <= 0) { p.down = PLAYER.respawn; z.ev.push(['down', p.id]); }
+    if (p.hp <= 0 && this.bowlSaves(z, p)) return true;
+    if (p.hp <= 0) { this.endFight(p, z); p.down = PLAYER.respawn; z.ev.push(['down', p.id]); }
     return true;
   }
 
@@ -323,7 +373,7 @@ export class Server {
         b.x += b.vx * TDT / 3; b.y += b.vy * TDT / 3;
         if (isSolid(z.map, Math.floor(b.x / TS), Math.floor(b.y / TS))) { b.life = 0; break; }
         for (const m of z.mobs.values()) {
-          if (m.dead || Math.hypot(m.x - b.x, m.y - 4 - b.y) > m.def.r + 3) continue;
+          if (m.dead || Math.hypot(m.x - b.x, m.y - aimY(m.type) - b.y) > m.def.r + 3) continue;
           const p = this.players.get(b.owner);
           if (p && p.mapId === z.id) this.hitMob(z, m, p, b);
           b.life = 0;
@@ -336,7 +386,7 @@ export class Server {
     for (const s of z.spores) {
       s.x += s.vx * TDT; s.y += s.vy * TDT; s.life -= TDT;
       if (isSolid(z.map, Math.floor(s.x / TS), Math.floor(s.y / TS))) { s.life = 0; continue; }
-      for (const p of here) if (Math.hypot(p.x - s.x, p.y - 8 - s.y) < 8 && this.hurt(z, p, s.dmg)) { s.life = 0; break; }
+      for (const p of here) if (Math.hypot(p.x - s.x, p.y - 8 - s.y) < 8 && this.hurt(z, p, s.bite ? this.bossBite(p) : s.dmg)) { s.life = 0; break; }
     }
     z.spores = z.spores.filter((s) => s.life > 0);
     // 개인 드롭 줍기
@@ -371,6 +421,7 @@ export class Server {
       if (m.dead) continue;
       const row = [m.id, MOB_TYPES.indexOf(m.type), r1(m.x), r1(m.y), m.hp, MOB_STATE[m.state] || 0, m.fx];
       if (m.state === 'wind' && m.def.ai === 'charge') row.push(Math.round(Math.atan2(m.dy, m.dx) * 100) / 100);   // 돌진할 방향 (경고선)
+      if (m.def.ai === 'boss') row.push(m.state === 'wind' && m.dir !== null ? Math.round(m.dir * 100) / 100 : null, m.part);   // 돌진 방향 · 지금 부위
       full.push(row);
       const prev = m.sent;
       if (!prev || prev.length !== row.length || row.some((v, k) => k > 1 && v !== prev[k])) delta.push(row);
@@ -409,4 +460,4 @@ export class Server {
   }
 }
 
-Object.assign(Server.prototype, mobAI);   // 몬스터 움직임 (mobs.js)
+Object.assign(Server.prototype, mobAI, bossAI, worldLife);   // 몬스터 움직임 · 대왕버섯 · 냄비와 소식과 저장

@@ -5,8 +5,8 @@ export const ACTIONS = [
 ];
 export const DEFAULT_KEYS = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', atk: 'KeyJ', roll: 'KeyK' };
 export const EXTRA_KEYS = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], atk: ['Space', 'KeyZ'], roll: ['ShiftLeft', 'ShiftRight', 'KeyX'] };
-// 다른 일에 쓰는 키는 고를 수 없다 (나가기 · 디버그 · 소리 · 가짜 지연)
-export const RESERVED = new Set(['Escape', 'F3', 'Backquote', 'KeyM', 'Tab', 'Enter', 'MetaLeft', 'MetaRight']);
+// 다른 일에 쓰는 키는 고를 수 없다 (나가기 · 디버그 · 소리 · 가짜 지연 · 냄비 1 2 · 소식 B)
+export const RESERVED = new Set(['Escape', 'F3', 'Backquote', 'KeyM', 'Tab', 'Enter', 'MetaLeft', 'MetaRight', 'Digit1', 'Digit2', 'KeyB']);
 
 export function loadKeys(raw) {
   const keys = { ...DEFAULT_KEYS };

@@ -13,6 +13,7 @@ class FakeSocket {
 }
 let lastPair = null;
 globalThis.WebSocketPair = class { constructor() { this[0] = new FakeSocket(); this[1] = new FakeSocket(); lastPair = this; } };
+const { sqlState } = await import('../testlib/durable.js');
 const { default: worker, Room, whoOf, DAY_LIMIT } = await import('../worker/src/index.js');
 
 // Node 의 Response 는 101 을 못 만들어서 Room.fetch 동안만 바꿔 끼운다
@@ -25,6 +26,10 @@ async function openSocket(room) {
     return lastPair[1];   // 서버 쪽 소켓
   } finally { globalThis.Response = Real; }
 }
+
+const settle = () => new Promise((r) => setImmediate(r));
+// 인사하고 열쇠 확인(해시)이 끝날 때까지
+async function hello(s, name, key = (name + 'AAAAAAAAAAAA').slice(0, 12)) { s.msg({ t: 'hello', name, key }); while (!s.sent.length) await settle(); return s; }
 
 test('Worker: 경로 · 업그레이드 · 출처를 검사하고 누구나 같은 세계 하나로 보낸다', async () => {
   const picked = [];
@@ -41,11 +46,11 @@ test('Worker: 경로 · 업그레이드 · 출처를 검사하고 누구나 같�
 
 test('Room: 들어오면 welcome · 틱마다 스냅샷, 상대가 닫으면 닫기 응답 후 플레이어를 지우고 틱을 멈춘다', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-  const room = new Room({}, {});
+  const room = new Room(await sqlState(), {});
   const a = await openSocket(room), b = await openSocket(room);
   assert.ok(a.accepted);
-  a.msg({ t: 'hello', name: 'A' });
-  b.msg({ t: 'hello', name: 'B' });
+  await hello(a, 'A');
+  await hello(b, 'B');
   assert.equal(a.sent[0].t, 'welcome');
   t.mock.timers.tick(50 * 4);
   assert.ok(a.sent.filter((m) => m.t === 'snap').length >= 3);
@@ -61,9 +66,9 @@ test('Room: 들어오면 welcome · 틱마다 스냅샷, 상대가 닫으면 닫
 
 test('Room: 초당 메시지가 너무 많거나 · 너무 크거나 · 문자열이 아니면 끊고, 깨진 JSON 은 무시한다', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-  const room = new Room({}, {});
+  const room = new Room(await sqlState(), {});
   const a = await openSocket(room);
-  a.msg({ t: 'hello', name: 'A' });
+  await hello(a, 'A');
   a.msg('{깨짐');
   assert.equal(a.closed, null, '깨진 JSON 은 무시');
   for (let n = 0; n < 28; n++) a.msg({ t: 'ping', c: n });   // hello · 깨진 JSON 까지 30개
@@ -83,10 +88,8 @@ test('Room: 초당 메시지가 너무 많거나 · 너무 크거나 · 문자�
   assert.equal(room.timer, null);
 });
 
-const settle = () => new Promise((r) => setImmediate(r));
-
 test('Room: 기기 열쇠는 해시로만 남고, 해시하는 동안 온 메시지는 순서대로 처리되고, 다시 오면 이어진다', async () => {
-  const room = new Room({}, {});
+  const room = new Room(await sqlState(), {});
   try {
     const a = await openSocket(room);
     a.msg({ t: 'hello', name: 'A', key: 'ABCDEFGHJKMN', who: '속임수' });
@@ -94,14 +97,16 @@ test('Room: 기기 열쇠는 해시로만 남고, 해시하는 동안 온 메시
     a.msg({ t: 'ping', c: 5 });
     assert.equal(a.sent.length, 0, '아직');
     while (!a.sent.length) await settle();
-    assert.deepEqual(a.sent.map((m) => m.t), ['welcome', 'roster', 'pong']);
+    assert.deepEqual(a.sent.map((m) => m.t), ['welcome', 'board', 'roster', 'pong']);
     const p = [...room.server.players.values()][0];
     assert.equal(p.who, await whoOf('ABCDEFGHJKMN'));
     assert.match(p.who, /^[0-9a-f]{32}$/);
     assert.equal(p.queue.length, 1);
     p.coins = 7;
     a.emit('close', { code: 1006 });
-    assert.ok(!JSON.stringify([...room.server.store.chars]).includes('ABCDEFGHJKMN'), '저장본에 열쇠가 없다');
+    const saved = room.store.sql.exec('SELECT * FROM chars').toArray();
+    assert.equal(saved.length, 1);
+    assert.ok(!JSON.stringify(saved).includes('ABCDEFGHJKMN'), '저장본에 열쇠가 없다');
     const b = await openSocket(room);
     b.msg({ t: 'hello', name: 'A', key: 'ABCDEFGHJKMN' });
     while (!b.sent.length) await settle();
@@ -119,9 +124,9 @@ test('Room: 기기 열쇠는 해시로만 남고, 해시하는 동안 온 메시
 
 test('Room: 하루 한도에 가까우면 새로 들어오는 것만 막고, 아침 9시(UTC 0시)에 다시 연다. 옛 화면은 새로 고침하라고 알린다', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.UTC(2027, 0, 5, 23, 59) });
-  const room = new Room({}, {});
+  const room = new Room(await sqlState(), {});
   const a = await openSocket(room);
-  a.msg({ t: 'hello', name: 'A' });
+  await hello(a, 'A');
   room.usage.msgs = DAY_LIMIT * 20;
   const b = await openSocket(room);
   assert.deepEqual(b.sent, [{ t: 'bye', why: 'quota' }]);
@@ -132,5 +137,8 @@ test('Room: 하루 한도에 가까우면 새로 들어오는 것만 막고, 아
   assert.deepEqual(c.sent, []);
   c.msg({ t: 'hello', name: 'C', v: 1 });
   assert.deepEqual(c.sent, [{ t: 'bye', why: 'old' }]);
+  const d = await openSocket(room);
+  d.msg({ t: 'hello', name: 'D' });
+  assert.deepEqual(d.sent, [{ t: 'bye', why: 'old' }], '열쇠 없는 접속은 받지 않는다');
   room.stop();
 });

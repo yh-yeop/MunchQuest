@@ -111,3 +111,20 @@ button,input{font:inherit;color:inherit}
   .box{gap:4px;padding:6px 10px}
   .box h1{line-height:1.1}
 }
+
+/* 냄비 곁에 서면 뜨는 단추 둘. 위쪽 가운데 — 폰의 공격 · 구르기 단추와 겹치지 않게 */
+.potbox{position:absolute;left:50%;top:calc(46 * var(--px));transform:translateX(-50%);display:flex;flex-direction:column;gap:calc(3 * var(--px));pointer-events:auto;width:max-content;max-width:60%}
+.potbox button{background:var(--mint);border:var(--px) solid #6fbf98;color:var(--ink);padding:calc(2 * var(--px)) calc(8 * var(--px));cursor:pointer}
+.potbox button:disabled{background:rgba(43,42,58,.85);border-color:var(--ink2);color:var(--cloud);cursor:default}
+.board{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:calc(270 * var(--px));max-width:92%;max-height:88%;overflow-y:auto;pointer-events:auto;touch-action:pan-y;
+  background:rgba(43,42,58,.96);border:var(--px) solid var(--lemon);padding:calc(8 * var(--px)) calc(10 * var(--px));display:flex;flex-direction:column;gap:calc(5 * var(--px));line-height:1.45}
+.board h2{font-weight:400;font-size:1em;color:var(--lemon);text-align:center}
+.board ul{list-style:none;display:flex;flex-direction:column;gap:calc(3 * var(--px))}
+.board li{display:flex;gap:calc(6 * var(--px));justify-content:space-between}
+.board li span:last-child{flex:none;color:#a9a5c4}
+.board li.hot span:first-child{color:var(--mint)}
+.board .tip{color:#a9a5c4}
+.board .tip:empty{display:none}
+.board .boss{color:var(--white);border-top:var(--px) solid var(--ink2);padding-top:calc(5 * var(--px))}
+.board button{align-self:center;background:var(--mint);border:var(--px) solid #6fbf98;color:var(--ink);padding:calc(2 * var(--px)) calc(16 * var(--px));cursor:pointer}
+@media (pointer:coarse){ .potbox button,.board button{min-height:32px} }

@@ -25,6 +25,7 @@
     <div class="bar">
       <b id="room"></b>
       <span id="people"></span>
+      <button type="button" id="btnNews" title="B" aria-keyshortcuts="B">소식</button>
       <button type="button" id="copy">초대 링크 복사</button>
       <button type="button" id="snd" title="M" aria-keyshortcuts="M">소리 켬</button>
       <button type="button" id="btnLeave" title="Esc" aria-keyshortcuts="Escape">나가기</button>
@@ -32,6 +33,17 @@
     <p class="net" id="net"></p>
     <pre class="dbg" id="dbg" hidden></pre>
     <p class="keys" id="keys">이동 WASD · 공격 J/Space (자동 조준) · 구르기 K/Shift · 소리 M · 나가기 Esc</p>
+    <div class="potbox" id="potBox" hidden role="group" aria-label="큰 냄비">
+      <button type="button" id="potEat" aria-keyshortcuts="1"></button>
+      <button type="button" id="potLeave" aria-keyshortcuts="2"></button>
+    </div>
+    <div class="board" id="board" hidden role="dialog" aria-labelledby="boardTitle">
+      <h2 id="boardTitle"></h2>
+      <ul id="boardList"></ul>
+      <p class="tip" id="boardTip"></p>
+      <p class="boss" id="boardBoss"></p>
+      <button type="button" id="boardClose">좋아요</button>
+    </div>
     <div class="again" id="again" hidden role="status" aria-live="polite">
       <p id="againMsg"></p>
       <div class="row"><button type="button" id="againNow">지금 다시</button><button type="button" id="againLeave" class="ghost">나가기</button></div>

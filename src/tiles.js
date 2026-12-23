@@ -15,7 +15,7 @@ export function drawTile(b, map, tx, ty) {
 
   if (t === T.PATH) { path(); return; }
   if (t === T.PORTAL) { path(); px(PAL.lilac, 2, 0, 12, 16); px(PAL.white, 4, 0, 8, 16); return; }
-  if (t === T.PLAZA) {
+  if (t === T.PLAZA || t === T.POT) {
     px(PAL.stone, 0, 0, 16, 16);
     px(PAL.stoneD, 0, 15, 16, 1); px(PAL.stoneD, 15, 0, 1, 16); px(PAL.stoneD, 7, 7, 9, 1); px(PAL.stoneD, 7, 0, 1, 8);
     px(PAL.white, 1, 1, 2, 1); px(PAL.white, 9, 9, 2, 1);

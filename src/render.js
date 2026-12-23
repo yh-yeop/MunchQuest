@@ -1,14 +1,17 @@
 // 도트 렌더: 내부 해상도 480×270에 그리고 CSS로 정수 배 확대. 좌표는 모두 정수 픽셀.
 // 스프라이트는 sprites.js, 타일은 tiles.js. 여기는 카메라 · 효과 · 이름표 · HUD.
 import { TS, T, hash, tileAt, isSolid } from './map.js';
-import { drawNum, playerSprite, mobSprite, itemSprite, whiteOf } from './sprites.js';
+import { drawNum, playerSprite, mobSprite, itemSprite, whiteOf, bossSprite, potSprite } from './sprites.js';
 import { drawTile } from './tiles.js';
 import { PAL } from './palette.js';
-import { MOBS, ITEMS, PLAYER } from './data.js';
+import { MOBS, ITEMS, PLAYER, BOSS, aimY } from './data.js';
 import { layoutTags } from './tags.js';
+import { todoList } from './board.js';
+import { eul } from './josa.js';
 
 export const VW = 480, VH = 270;
-const MOB_R = { slime: 6, rabbit: 6, mushroom: 7 };
+const MOB_R = { slime: 6, rabbit: 6, mushroom: 7, king: 15 };
+const BOSS_DASH = 250 * 0.55 + 15;
 const DASH_LEN = 175 * 0.36 + 6;   // 서버 DASH_SPEED × DASH_T + 몸 반지름 (server.js 를 부르면 그림 쪽에 서버 코드가 딸려 옴)
 
 // ---------- 렌더러 ----------
@@ -61,10 +64,10 @@ export function createRenderer(canvas) {
         const m = lastMobs.get(e.mob);
         const x = m ? m.x : e.x, y = m ? m.y : e.y;
         flash.set(e.mob, 0.1);
-        if (e.mine && m && !stop.has(e.mob)) stop.set(e.mob, { t: e.crit ? 0.09 : 0.05, x: m.x, y: m.y });
-        fx.nums.push({ x, y: y - 18, n: e.dmg, crit: e.crit, mine: e.mine, t: 0, dx: (Math.random() - 0.5) * 8 });
+        if (e.mine && m && m.type !== 'king' && !stop.has(e.mob)) stop.set(e.mob, { t: e.crit ? 0.09 : 0.05, x: m.x, y: m.y });
+        fx.nums.push({ x: m?.type === 'king' ? x + (Math.random() - 0.5) * 30 : x, y: y - (m?.type === 'king' ? 46 + Math.random() * 12 : 18), n: e.dmg, crit: e.crit, mine: e.mine, t: 0, dx: (Math.random() - 0.5) * 8 });
         burst(x, y - 6, e.crit ? 8 : 4, e.crit ? [PAL.lemon, PAL.white] : [PAL.white, PAL.cream], e.crit ? 90 : 60, 0.25);
-        if (e.mine) fx.shake = Math.max(fx.shake, e.crit ? 2.5 : 1);
+        if (e.mine && m?.type !== 'king') fx.shake = Math.max(fx.shake, e.crit ? 2.5 : 1);
         break;
       }
       case 'die': {
@@ -113,11 +116,28 @@ export function createRenderer(canvas) {
         break;
       }
       case 'roll': { const me = posOf(meId); if (me) burst(me.x, me.y - 1, 5, [PAL.path1, PAL.white], 30, 0.3); break; }
+      case 'part': {
+        for (let i = 0; i < 3; i++) burst(e.x, e.y - 30 + i * 8, 16, [[PAL.lemon, PAL.dirt], [PAL.tomato, PAL.white], [PAL.cream, PAL.white]][e.i], 130, 0.9, 70);
+        fx.rings.push({ x: e.x, y: e.y - 14, t: 0, c: PAL.lemon, max: 0.7, r: 60 }, { x: e.x, y: e.y - 14, t: -0.12, c: PAL.white, max: 0.7, r: 60 });
+        fx.shake = Math.max(fx.shake, 6);
+        fx.big = { text: e.i === 2 ? '대왕버섯을 쓰러뜨렸다!' : `${eul(BOSS.parts[e.i])} 부쉈다!`, sub: e.names.join(', '), t: 0, long: 1 };
+        break;
+      }
+      case 'born': fx.banner = { text: `${e.n}번째 대왕버섯이 자랐어요`, t: 0 }; break;
+      case 'stomp': burst(e.x, e.y, 18, [PAL.path1, PAL.white], 120, 0.4); fx.rings.push({ x: e.x, y: e.y, t: 0, c: PAL.white, max: 0.3, r: BOSS.stomp }); fx.shake = Math.max(fx.shake, 4); break;
+      case 'saved': {
+        const p = posOf(e.who);
+        if (p) { fx.nums.push({ x: p.x, y: p.y - 44, label: `${e.name}의 그릇이 살렸어!`, t: 0, dx: 0, slow: 1 }); burst(p.x, p.y - 12, 16, [PAL.lemon, PAL.peach, PAL.white], 80, 0.7, 40); fx.pillars.push({ id: e.who, t: 0 }); }
+        break;
+      }
+      case 'say': { const p = posOf(meId); if (p) fx.nums.push({ x: p.x, y: p.y - 44, label: e.text, t: 0, dx: 0, slow: 1 }); break; }
+      case 'big': fx.big = { text: e.text, sub: e.sub, t: 0, long: 1 }; break;
+      case 'news': fx.banner = { text: e.text, t: 0 }; break;
       case 'map': fx.banner = { text: e.name, t: 0 }; break;
     }
   }
 
-  function draw(view, { roster = new Map(), stats = null, time = 0, dt = 1 / 60, debug = false, auth = null, meIdNow = null } = {}) {
+  function draw(view, { roster = new Map(), stats = null, time = 0, dt = 1 / 60, debug = false, auth = null, meIdNow = null, fightLeft = 0 } = {}) {
     if (!map) return;
     meId = meIdNow;
     lastPlayers = new Map(view.players.map((p) => [p.id, p]));
@@ -193,8 +213,27 @@ export function createRenderer(canvas) {
       }
     }
 
+    // 대왕버섯 예고: 돌진할 길 · 쿵 찍을 자리
+    const boss = view.mobs.find((m) => m.type === 'king');
+    if (boss && boss.state === 2) {
+      const on = opt.calm || Math.floor(time * 10) % 2;
+      if (boss.dir != null) {
+        const ux = Math.cos(boss.dir), uy = Math.sin(boss.dir);
+        for (let d = 14; d <= BOSS_DASH; d += 7) for (const o of [-13, 13]) {
+          const X = Math.round(boss.x + ux * d - uy * o) - cx, Y = Math.round(boss.y + uy * d + ux * o) - cy;
+          ctx.fillStyle = PAL.ink; ctx.fillRect(X - 1, Y - 1, 5, 4); ctx.fillStyle = on ? PAL.tomato : PAL.peach; ctx.fillRect(X, Y, 3, 2);
+        }
+      } else if (boss.part === 2) {
+        for (let a = 0; a < 40; a++) {
+          const X = Math.round(boss.x + Math.cos(a / 40 * Math.PI * 2) * BOSS.stomp) - cx, Y = Math.round(boss.y + Math.sin(a / 40 * Math.PI * 2) * BOSS.stomp) - cy;
+          ctx.fillStyle = PAL.ink; ctx.fillRect(X - 1, Y - 1, 4, 4); ctx.fillStyle = on ? PAL.tomato : PAL.peach; ctx.fillRect(X, Y, 2, 2);
+        }
+      }
+    }
+
     // 사람 · 몬스터를 y 순서로
     const ents = [];
+    if (map.pot) ents.push({ k: 'pot', y: map.pot.y, o: map.pot });
     for (const p of view.players) ents.push({ k: 'p', y: p.y, o: p });
     for (const m of view.mobs) ents.push({ k: 'm', y: m.y, o: m });
     ents.sort((a, b) => a.y - b.y);
@@ -206,9 +245,14 @@ export function createRenderer(canvas) {
     for (const e of ents) {
       const o = e.o;
       const X = Math.round(o.x) - cx, Y = Math.round(o.y) - cy;
-      if (X < -24 || X > VW + 24 || Y < -8 || Y > VH + 32) continue;
+      if (X < -44 || X > VW + 44 || Y < -8 || Y > VH + 72) continue;
       ctx.fillStyle = 'rgba(43,42,58,.28)';
-      if (e.k === 'p') {
+      if (e.k === 'pot') {
+        ctx.fillRect(X - 20, Y - 3, 40, 5);
+        const s = potSprite(Math.floor(time * 5) % 4);
+        ctx.drawImage(s, X - s.ax, Y - s.ay);
+        for (let i = 0; i < 4; i++) { const t = (time * 0.35 + i / 4) % 1; ctx.fillStyle = `rgba(251,247,239,${(0.5 * (1 - t)).toFixed(2)})`; const w = 3 + Math.floor(t * 4); ctx.fillRect(X - 9 + i * 6 + Math.round(Math.sin(t * 6 + i) * 3), Y - 38 - Math.floor(t * 24), w, w); }
+      } else if (e.k === 'p') {
         ctx.fillRect(X - 5, Y - 2, 10, 3); ctx.fillRect(X - 6, Y - 1, 12, 1);
         const ghost = o.inv && !o.down && !flash.has(o.id) && (opt.calm || Math.floor(time * 14) % 2);   // 맞은 뒤 깜빡 (움직임 줄이기면 반투명)
         if (ghost && !opt.calm) continue;
@@ -229,6 +273,14 @@ export function createRenderer(canvas) {
         const fl = flash.has(o.id);
         const tm = st ? st.frozen ?? (st.frozen = time) : time;   // 멈춘 동안은 그 순간의 모습 그대로
         let pose = 'rest', phase = Math.floor(tm * 3) % 2;
+        if (o.type === 'king') {
+          ctx.fillRect(sX - 24, sY - 3, 48, 6); ctx.fillRect(sX - 19, sY - 5, 38, 10);
+          if (o.state === 2) { pose = 'wind'; phase = Math.floor(tm * 12) % 2; } else if (o.moving || o.state === 3) { pose = 'move'; phase = Math.floor(tm * (o.state === 3 ? 14 : 6)) % 2; }
+          const s = bossSprite(o.fx, o.part || 0, pose, phase, fl), jx = (fl || pose === 'wind') && !opt.calm ? (Math.random() < 0.5 ? -1 : 1) : 0;
+          ctx.drawImage(s, sX - s.ax + jx, sY - s.ay);
+          if (alert.get(o.id)) drawNum(ctx, '!', sX, sY - 78, PAL.lemon, 3);
+          continue;
+        }
         if (o.type === 'slime') { if (o.moving) { pose = 'hop'; phase = Math.floor(tm * 10) % 4; } }
         else if (o.type === 'rabbit') {
           if (o.state === 2) { pose = 'wind'; phase = Math.floor(tm * 16) % 2; }
@@ -267,7 +319,7 @@ export function createRenderer(canvas) {
         b.x += b.vx * dt / 2; b.y += b.vy * dt / 2;
         if (isSolid(map, Math.floor(b.x / TS), Math.floor(b.y / TS))) { b.life = 0; burst(b.x, b.y, 3, [PAL.path2, PAL.white], 40, 0.2); break; }
         for (const m of view.mobs) {
-          if (Math.hypot(m.x - b.x, m.y - 4 - b.y) <= (MOB_R[m.type] || 6) + 3) { b.life = 0; burst(b.x, b.y, 3, [PAL.white, PAL.lemon], 50, 0.15); break; }
+          if (Math.hypot(m.x - b.x, m.y - aimY(m.type) - b.y) <= (MOB_R[m.type] || 6) + 3) { b.life = 0; burst(b.x, b.y, 3, [PAL.white, PAL.lemon], 50, 0.15); break; }
         }
       }
       b.life -= dt;
@@ -302,7 +354,7 @@ export function createRenderer(canvas) {
     for (const r of fx.rings) {
       r.t += dt;
       const k = r.t / r.max, rad = Math.round(4 + k * r.r);
-      if (k >= 1) continue;
+      if (k >= 1 || k < 0) continue;
       ctx.fillStyle = r.c;
       for (let a = 0; a < 24; a++) {
         const ang = a / 24 * Math.PI * 2;
@@ -345,16 +397,16 @@ export function createRenderer(canvas) {
     for (const n of fx.nums) {
       n.t += dt;
       if (n.t < 0) continue;   // 조금 늦게 뜨는 글씨
-      const up = Math.min(1, n.t / 0.25) * 10 + n.t * 8;
+      const up = Math.min(1, n.t / 0.25) * 10 + n.t * (n.slow ? 4 : 8);
       const x = Math.round(n.x + n.dx) - cx, y = Math.round(n.y - up) - cy;
-      if (n.t > 0.9 && Math.floor(n.t * 20) % 2) continue;
+      if (!n.slow && n.t > 0.9 && Math.floor(n.t * 20) % 2) continue;
       if (n.label) { ctx.font = '12px Galmuri11, sans-serif'; outlined(n.label, x, y, PAL.lemon); continue; }
       if (n.hurt) drawNum(ctx, '-' + n.n, x, y, PAL.tomato, 2);
       else if (n.exp) drawNum(ctx, n.n, x, y, PAL.lemon, 1);
       else if (n.crit) drawNum(ctx, n.n + '!', x, y - (n.t < 0.08 ? 2 : 0), PAL.lemon, n.mine ? 3 : 2);
       else drawNum(ctx, n.n, x, y, n.mine ? PAL.peach : PAL.cloud, n.mine ? 2 : 1);
     }
-    fx.nums = fx.nums.filter((n) => n.t < 1.1);
+    fx.nums = fx.nums.filter((n) => n.t < (n.slow ? 2.2 : 1.1));
 
     if (debug && auth) {
       ctx.strokeStyle = PAL.tomato;
@@ -376,13 +428,13 @@ export function createRenderer(canvas) {
       ctx.fillStyle = `rgba(242,112,107,${Math.min(0.35, fx.hurt)})`;
       ctx.fillRect(0, 0, VW, 3); ctx.fillRect(0, VH - 3, VW, 3); ctx.fillRect(0, 0, 3, VH); ctx.fillRect(VW - 3, 0, 3, VH);
     }
-    if (me && stats) hud(me, stats, time);
+    if (me && stats) hud(me, stats, time, boss, fightLeft);
     if (fx.banner) {
       fx.banner.t += dt;
       const t = fx.banner.t;
       if (t > 2.6) fx.banner = null;
       else {
-        const y = 64 + (t < 0.2 ? Math.round((0.2 - t) * -60) : 0);
+        const y = (boss ? 104 : 64) + (t < 0.2 ? Math.round((0.2 - t) * -60) : 0);
         ctx.font = '12px Galmuri11, sans-serif';
         const w = Math.ceil(ctx.measureText(fx.banner.text).width) + 20;
         ctx.fillStyle = 'rgba(43,42,58,.85)'; ctx.fillRect(Math.round(VW / 2 - w / 2), y - 15, w, 19);
@@ -392,11 +444,14 @@ export function createRenderer(canvas) {
     }
     if (fx.big) {
       fx.big.t += dt;
-      if (fx.big.t > 1.8) fx.big = null;
+      if (fx.big.t > (fx.big.long ? 3 : 1.8)) fx.big = null;
       else if (opt.calm || Math.floor(fx.big.t * 10) % 2 || fx.big.t > 0.5) {
         ctx.font = '12px Galmuri11, sans-serif';
-        outlined(fx.big.text, VW / 2, 92, PAL.lemon);
-        if (fx.big.sub && fx.big.t > 0.3) outlined(fx.big.sub, VW / 2, 108, PAL.white);
+        // 긴 알림은 내 캐릭터 아래, 바탕을 깔고 (냄비 · 보스를 가리지 않게)
+        const y = fx.big.long ? 192 : 92;
+        if (fx.big.long) { const w = Math.ceil(Math.max(ctx.measureText(fx.big.text).width, ctx.measureText(fx.big.sub || '').width)) + 20; ctx.fillStyle = 'rgba(43,42,58,.85)'; ctx.fillRect(Math.round((VW - w) / 2), y - 16, w, fx.big.sub ? 36 : 20); }
+        outlined(fx.big.text, VW / 2, y, PAL.lemon);
+        if (fx.big.sub && fx.big.t > 0.3) outlined(fx.big.sub, VW / 2, y + 16, PAL.white);
       }
     }
     if (me && me.down) {
@@ -414,7 +469,41 @@ export function createRenderer(canvas) {
     ctx.fillText(text, Math.round(x), Math.round(y));
   }
 
-  function hud(me, st, time) {
+  // 대왕버섯이 보이면 위 가운데: 지금 부위의 남은 체력 · 세 부위 · 내 남은 시간
+  function bossBar(b, left, d) {
+    const w = 190, x = Math.round((VW - w) / 2), y = 30, part = b.part || 0;
+    ctx.fillStyle = 'rgba(43,42,58,.85)'; ctx.fillRect(x, y, w, 31);
+    ctx.textAlign = 'left'; ctx.fillStyle = PAL.lemon; ctx.fillText(`대왕버섯 · ${BOSS.parts[part]}`, x + 5, y + 14);
+    for (let i = 0; i < 3; i++) { ctx.fillStyle = PAL.ink; ctx.fillRect(x + w - 33 + i * 10, y + 4, 8, 8); ctx.fillStyle = i < part ? PAL.shadow : i === part ? PAL.tomato : PAL.peach; ctx.fillRect(x + w - 32 + i * 10, y + 5, 6, 6); }
+    ctx.fillStyle = PAL.ink; ctx.fillRect(x + 4, y + 16, w - 8, 6);
+    ctx.fillStyle = PAL.tomato; ctx.fillRect(x + 5, y + 17, Math.max(1, Math.round((w - 10) * b.hp / BOSS.hp)), 4);
+    if (left > 0) { ctx.fillStyle = PAL.ink; ctx.fillRect(x + 4, y + 24, w - 8, 4); ctx.fillStyle = left < 15 ? PAL.lemon : PAL.mint; ctx.fillRect(x + 5, y + 25, Math.round((w - 10) * left / BOSS.time), 2); }
+    ctx.textAlign = 'center';
+    if (left > 0) drawNum(ctx, Math.ceil(left), VW / 2, y + 34, left < 15 ? PAL.lemon : PAL.white, 2);
+    else if (d) outlined(d.done ? '오늘 몫은 끝! 나머지는 다음 사람에게' : d.tries ? `쏘면 도전 시작 (${BOSS.time}초)` : '오늘 도전은 다 했어요', VW / 2, y + 45, PAL.white);
+  }
+
+  function hud(me, st, time, boss, left) {
+    ctx.font = '12px Galmuri11, sans-serif'; ctx.textBaseline = 'bottom';
+    if (boss) bossBar(boss, left, st.day);
+    // 오른쪽 위: 오늘 할 일 셋 (다 하면 사라진다)
+    const todo = todoList(st.day);
+    if (todo.some(([, ok]) => !ok)) {
+      ctx.textAlign = 'right';
+      todo.forEach(([text, ok], i) => {
+        const X = VW - 8, Y = 38 + i * 14;
+        ctx.fillStyle = PAL.ink; ctx.fillRect(X - 8, Y - 11, 9, 9); ctx.fillStyle = ok ? PAL.mint : PAL.ink2; ctx.fillRect(X - 7, Y - 10, 7, 7);
+        if (ok) { ctx.fillStyle = PAL.ink; ctx.fillRect(X - 6, Y - 7, 2, 2); ctx.fillRect(X - 4, Y - 6, 1, 2); ctx.fillRect(X - 3, Y - 8, 2, 2); }
+        outlined(text, X - 12, Y, ok ? PAL.mist : PAL.white);
+      });
+      ctx.textAlign = 'center';
+    }
+    // 들고 있는 그릇: 쓰러질 순간에 한 번 살린다
+    if (st.day?.bowl) {
+      ctx.fillStyle = 'rgba(43,42,58,.85)'; ctx.fillRect(132, VH - 22, 18, 16);
+      ctx.fillStyle = PAL.white; ctx.fillRect(135, VH - 15, 12, 3); ctx.fillRect(137, VH - 12, 8, 3); ctx.fillStyle = PAL.peach; ctx.fillRect(136, VH - 16, 10, 1); ctx.fillStyle = PAL.cloud; if (Math.floor(time * 2) % 2) ctx.fillRect(138, VH - 20, 1, 3); else ctx.fillRect(142, VH - 20, 1, 3);
+    }
+
     // 왼쪽 아래: 레벨 · 체력 · 경험치
     const x = 6, y = VH - 30;
     ctx.fillStyle = 'rgba(43,42,58,.85)'; ctx.fillRect(x, y, 122, 24);

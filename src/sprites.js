@@ -166,6 +166,64 @@ export function mobSprite(type, fx, pose, phase, flash) {
   });
 }
 
+// ---------- 대왕버섯 64×64 ----------  part: 0 뿔 있음 · 1 갓만 · 2 맨머리
+export function bossSprite(fx, part, pose, phase, flash) {
+  const c = (col) => (flash ? PAL.white : col);
+  return sprite(`b|${part}|${pose}|${phase}|${flash ? 1 : 0}`, 72, 72, 36, 66, fx, (px) => {
+    const wind = pose === 'wind', step = pose === 'move' ? phase % 2 : 0, sq = wind ? 2 : pose === 'rest' && phase ? 1 : 0;
+    // 발
+    px(c(PAL.ink), -9, -4 - step * 2, 7, 5); px(c(PAL.woodD), -8, -3 - step * 2, 5, 3);
+    px(c(PAL.ink), 3, -4 - (1 - step) * (pose === 'move' ? 2 : 0), 7, 5); px(c(PAL.woodD), 4, -3 - (1 - step) * (pose === 'move' ? 2 : 0), 5, 3);
+    // 줄기 (배)
+    const top = -28 + sq;
+    for (let y = top; y <= -3; y++) {
+      const k = (y - top) / (-3 - top), w = Math.round(10 + Math.sin(k * Math.PI * 0.62) * 4 + sq);
+      px(c(PAL.ink), -w - 1, y, w * 2 + 2, 1); px(c(PAL.cream), -w, y, w * 2, 1); px(c(PAL.wallD), -w, y, 3, 1);
+    }
+    px(c(PAL.ink), -11, -3, 22, 1);
+    if (!flash) {
+      // 앞치마 · 얼굴
+      px(PAL.wall, 0, -11, 9, 7); px(PAL.wallD, 0, -11, 9, 1);
+      const ey = -20 + sq;
+      if (wind) { px(PAL.ink, 1, ey, 4, 1); px(PAL.ink, 8, ey, 4, 1); px(PAL.ink, 2, ey + 1, 2, 2); px(PAL.ink, 9, ey + 1, 2, 2); px(PAL.ink, 4, ey + 5, 6, 3); px(PAL.tomato, 5, ey + 6, 4, 1); }
+      else { px(PAL.ink, 2, ey - 1, 2, 4); px(PAL.ink, 9, ey - 1, 2, 4); px(PAL.white, 2, ey - 1); px(PAL.white, 9, ey - 1); px(PAL.ink, 5, ey + 5, 4, 1); px(PAL.ink, 4, ey + 4); px(PAL.ink, 9, ey + 4); }
+      px(PAL.pink, 0, ey + 3, 2, 2); px(PAL.pink, 11, ey + 3, 2, 1);
+    }
+    if (part < 2) {
+      // 갓
+      const rx = 29 + sq, ry = 21 - sq, cy = -25 + sq;
+      for (let y = -ry; y <= 3; y++) {
+        const w = y > 0 ? rx - y * 3 : Math.floor(rx * Math.sqrt(1 - (y * y) / (ry * ry)));
+        px(c(PAL.ink), -w, cy + y, w * 2 + 1, 1);
+        if (w > 1 && y > -ry && y < 3) { px(c(y > 0 ? PAL.roof2 : PAL.tomato), -w + 1, cy + y, w * 2 - 1, 1); if (y <= 0) { px(c(PAL.roof2), -w + 1, cy + y, Math.max(1, Math.round(w * 0.35)), 1); } }
+      }
+      if (!flash) {
+        blob(px, 10, cy - 8, 5, 4, PAL.white, PAL.cloud); blob(px, -7, cy - 11, 4, 3, PAL.white, PAL.cloud); blob(px, -17, cy - 4, 4, 3, PAL.white, PAL.cloud); blob(px, 21, cy - 3, 3, 2, PAL.white, PAL.cloud);
+        px(PAL.peach, 3, cy - 17 + sq, 7, 1); px(PAL.peach, 12, cy - 14 + sq, 3, 1);
+        if (part === 1) { px(PAL.ink, -3, cy - ry - 2, 8, 4); px(PAL.lemon, -2, cy - ry - 1, 6, 3); px(PAL.dirt, -1, cy - ry - 2, 1, 2); px(PAL.dirt, 2, cy - ry - 2, 1, 2); }   // 부러진 자리
+      }
+      if (part === 0) for (let y = 0; y < 16; y++) { const w = Math.max(1, Math.round((y + 1) * 0.42)); const X = 1 + Math.round((15 - y) * 0.35), Y = cy - ry - 14 + y; px(c(PAL.ink), X - w - 1, Y, w * 2 + 2, 1); px(c(y % 5 === 4 ? PAL.dirt : PAL.lemon), X - w, Y, w * 2, 1); }
+    } else {
+      // 갓이 벗겨진 맨머리 + 반창고
+      for (let y = -11; y <= 0; y++) { const w = Math.floor(12 * Math.sqrt(1 - (y * y) / 128)); px(c(PAL.ink), -w - 1, top + y, w * 2 + 2, 1); if (y > -11) { px(c(PAL.cream), -w, top + y, w * 2, 1); px(c(PAL.wallD), -w, top + y, 2, 1); } }
+      if (!flash) { px(PAL.peach, -5, top - 8, 9, 3); px(PAL.wall, -2, top - 8, 3, 3); px(PAL.grass3, 1, top - 14, 1, 4); px(PAL.grass3, 2, top - 15, 2, 1); }
+    }
+  });
+}
+// ---------- 광장의 큰 냄비 48×44 ----------
+export function potSprite(phase) {
+  return sprite(`pot|${phase}`, 56, 48, 28, 44, 1, (px) => {
+    px(PAL.woodD, -16, -4, 32, 4); px(PAL.wood, -14, -4, 6, 3); px(PAL.wood, 6, -4, 7, 3);
+    for (const [x, h] of [[-11, 4 + phase % 2 * 2], [-5, 6 - phase % 2], [1, 5 + phase % 2], [7, 4 + (phase + 1) % 2 * 2]]) { px(PAL.tomato, x, -4 - h, 4, h); px(PAL.lemon, x + 1, -3 - Math.floor(h / 2), 2, Math.floor(h / 2)); }
+    for (let y = -30; y <= -8; y++) { const k = (y + 30) / 22, w = Math.round(17 + Math.sin(k * Math.PI * 0.8) * 4 - k * 4); px(PAL.ink, -w - 1, y, w * 2 + 2, 1); px(PAL.shadow, -w, y, w * 2, 1); px(PAL.ink2, -w, y, 6, 1); px(PAL.mist, w - 6, y, 2, 1); }
+    px(PAL.ink, -14, -7, 28, 1);
+    px(PAL.ink, -22, -24, 5, 6); px(PAL.shadow, -21, -23, 3, 4); px(PAL.ink, 17, -24, 5, 6); px(PAL.shadow, 18, -23, 3, 4);
+    for (let y = -4; y <= 4; y++) { const w = Math.floor(19 * Math.sqrt(1 - (y * y) / 20)); px(PAL.ink, -w - 1, -31 + y, w * 2 + 2, 1); px(PAL.mist, -w, -31 + y, w * 2, 1); }
+    for (let y = -3; y <= 3; y++) { const w = Math.floor(16 * Math.sqrt(1 - (y * y) / 12)); px(PAL.peach, -w, -31 + y, w * 2, 1); }
+    px(PAL.tomato, -9 + phase % 2, -32, 4, 2); px(PAL.grass3, 3, -30, 3, 1); px(PAL.lemon, 7 - phase % 2, -32, 3, 2); px(PAL.white, -2, -31 + phase % 2, 2, 1); px(PAL.cream, -6, -29, 3, 1);
+  });
+}
+
 // ---------- 아이템 아이콘 8×8 ----------
 export function itemSprite(k) {
   return sprite(`i|${k}`, 10, 10, 5, 9, 1, (px) => {

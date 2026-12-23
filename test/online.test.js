@@ -99,7 +99,7 @@ test('다시 붙지 않는 경우: 서버가 이유를 말하고 내보냄 · �
 });
 
 test('진짜 소켓: 두 사람이 같은 세계에서 만나고, 서버가 갑자기 꺼졌다 켜져도 저절로 다시 붙는다', { timeout: 20000 }, async () => {
-  const world = serveWorld();
+  const world = await serveWorld();
   await new Promise((r) => world.srv.listen(0, '127.0.0.1', r));
   const url = `ws://127.0.0.1:${world.srv.address().port}`;
   const Real = globalThis.WebSocket;
@@ -111,11 +111,14 @@ test('진짜 소켓: 두 사람이 같은 세계에서 만나고, 서버가 갑�
   try {
     await until(() => A.client?.others.size === 1 && B.client?.others.size === 1, '서로 보임');
     const first = A.client;
+    [...world.room.server.players.values()].find((p) => p.name === '가').coins = 31;
+    world.room.server.commit();
     world.crash();
     await until(() => A.s === 'again' && B.s === 'again', '끊긴 것을 앎');
     await until(() => A.s === 'on' && B.s === 'on' && A.client.others.size === 1, '다시 만남');
     assert.notEqual(A.client, first);
     assert.equal(world.room.server.players.size, 2);
+    await until(() => A.client.stats.coins === 31, '적어 둔 것은 서버가 꺼져도 남는다');
     // 같은 열쇠로 다른 곳에서
     const C = mk('가', 'AAAAAAAAAAAA');
     await until(() => C.s === 'on' && A.s === 'off', '먼저 접속은 나감');

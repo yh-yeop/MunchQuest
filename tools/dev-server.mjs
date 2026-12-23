@@ -1,11 +1,11 @@
 // 로컬 시험 서버: 설치할 것 없이 Node 만으로 페이지(8765)와 세계(8787)를 같이 연다. worker/src/index.js 를 그대로 돌린다.
-//   node tools/dev-server.mjs            → http://127.0.0.1:8765/?server=ws://127.0.0.1:8787
+//   node tools/dev-server.mjs [저장 파일]   → http://127.0.0.1:8765/?server=ws://127.0.0.1:8787
 // 진짜 Cloudflare 와 다른 점은 testlib/durable.js 위쪽에 적어 뒀다. 올리기 전 마지막 확인은 wrangler dev 로.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, extname, normalize } from 'node:path';
-import { installGlobals } from '../testlib/durable.js';
+import { installGlobals, sqlState } from '../testlib/durable.js';
 
 installGlobals();
 const { default: worker, Room } = await import('../worker/src/index.js');
@@ -23,9 +23,10 @@ export function servePage() {
   });
 }
 
-// makeState(): Durable Object 에 넘길 state (저장소 흉내)
-export function serveWorld({ makeState = () => ({}) } = {}) {
-  let room = new Room(makeState(), {});
+// file: 저장 파일 (없으면 메모리 — 그래도 crash() 뒤에는 남는다)
+export async function serveWorld({ file } = {}) {
+  const state = await sqlState(file);
+  let room = new Room(state, {});
   const env = { ROOMS: { idFromName: (n) => n, get: () => ({ fetch: (req) => room.fetch(req) }) } };
   const socks = new Set();
   const srv = createServer(async (req, res) => {
@@ -47,7 +48,9 @@ export function serveWorld({ makeState = () => ({}) } = {}) {
   return {
     srv, get room() { return room; },
     // 서버가 갑자기 꺼졌다 켜진 것처럼 (배포 · 이사): 메모리는 사라지고 연결은 모두 끊긴다
-    crash() { room.stop(); for (const s of socks) s.destroy(); room = new Room(makeState(), {}); },
+    // 저장할 틈도 주지 않는다: 적힌 데까지만 남는다
+    crash() { clearInterval(room.timer); room.timer = null; room.server.store = { commit() { throw new Error('꺼진 서버'); } }; room.store.put = () => {}; for (const s of socks) s.destroy(); room = new Room(state, {}); },
+    state,
   };
 }
 
@@ -87,6 +90,6 @@ function bridge(sock, side) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   servePage().listen(8765, '127.0.0.1');
-  serveWorld().srv.listen(8787, '127.0.0.1');
+  (await serveWorld({ file: process.argv[2] })).srv.listen(8787, '127.0.0.1');
   console.log('http://127.0.0.1:8765/?server=ws://127.0.0.1:8787');
 }

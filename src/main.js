@@ -13,6 +13,8 @@ import { listenPeer, connectPeer } from './net/peer.js';
 import { connectWS } from './net/ws.js';
 import { Online, WHY } from './net/online.js';
 import { createWho } from './who.js';
+import { boardText, newsLine, potWhy } from './board.js';
+import { BOWL } from './data.js';
 import { SERVER_URL } from './config.js';
 import { $, store } from './dom.js';
 import { spriteCount } from './sprites.js';
@@ -68,12 +70,60 @@ function startTicker(fn, hz) {
 }
 
 // ---------- 세션 ----------
-const clientEvents = (e) => {
+const clientEvents = (e, x) => {
   if (e === 'closed') leave('연결이 끊겼어요');
   else if (e === 'full') leave('방이 꽉 찼어요');
   else if (e === 'bye') leave('방에서 나왔어요');
-  else if (e === 'roster') updateHud();
+  else worldEvents(e, x);
 };
+// 한 세계에서만 오는 것들 (혼자 연습에도 있다): 소식판 · 남이 한 일
+function worldEvents(e, x) {
+  if (e === 'roster') updateHud();
+  else if (e === 'stats') updatePot();
+  else if (e === 'news') renderer.event({ k: 'news', text: newsLine(x) });
+  else if (e === 'board') { boardData = x; const news = x.mine.length || x.log.length; if (!shownBoard && (news || x.first)) showBoard(true); shownBoard = true; }
+}
+let boardData = null, shownBoard = false;
+function showBoard(on) {
+  if (on && !boardData) return;
+  $('board').hidden = !on;
+  if (!on) return;
+  const t = boardText(boardData, boardData.first);
+  $('boardTitle').textContent = t.title;
+  $('boardList').textContent = '';
+  for (const l of t.lines) {
+    const li = document.createElement('li');
+    if (l.hot) li.className = 'hot';
+    for (const s of [l.text, l.when]) if (s) { const x = document.createElement('span'); x.textContent = s; li.append(x); }
+    $('boardList').append(li);
+  }
+  $('boardTip').textContent = t.tip;
+  $('boardBoss').textContent = t.boss;
+}
+// 냄비 곁이면 단추 둘 (매 프레임 부르니 바뀔 때만 고친다)
+let potSig = '';
+function updatePot() {
+  const c = session?.client, o = c?.map.pot, d = c?.stats.day;
+  const near = !!(o && d && c.me && !c.me.down && Math.hypot(c.me.x - o.x, c.me.y - o.y) <= BOWL.near);
+  const w = near ? potWhy(d, c.stats.bag) : null, sig = near ? JSON.stringify(w) : '';
+  if (sig === potSig) return;
+  potSig = sig;
+  $('potBox').hidden = !near;
+  if (!near) return;
+  for (const [id, x] of [['potEat', w.eat], ['potLeave', w.leave]]) { $(id).textContent = x.text; $(id).disabled = !x.ok; }
+}
+// 냄비 · 도전에서 나온 일을 말로
+function sayFor(e) {
+  switch (e.k) {
+    case 'ate': return { k: 'big', text: `${e.a}의 그릇을 먹었다!`, sub: '쓰러질 순간에 한 번 살려 줘요' };
+    case 'left': return { k: 'big', text: '한 그릇 두었다!', sub: '다음에 온 사람이 네 이름을 볼 거예요' };
+    case 'fight': return { k: 'say', text: `도전 시작! ${e.a}초` };
+    case 'end': return { k: 'big', text: `이번 도전 끝 · 피해 ${e.a}`, sub: e.b ? `오늘 ${e.b}번 더 할 수 있어요` : '깎은 만큼 다음 사람에게 남아요' };
+    case 'prize': return { k: 'say', text: `코인 ${e.a} · 버섯 갓 ${e.b}` };
+    case 'tired': return { k: 'say', text: e.a === 'done' ? '오늘 몫은 끝났어요' : e.a === 'tries' ? '오늘 도전은 다 했어요. 새벽 5시에 다시' : '잠깐 숨 고르는 중이에요' };
+    default: return null;
+  }
+}
 
 function hostSession(kind, room) {
   if (session) return;
@@ -82,6 +132,7 @@ function hostSession(kind, room) {
   const server = new Server({ now: () => performance.now(), idleKick: 0 });
   const closers = [startTicker(() => server.update(), TICK_HZ)];
   const [a, b] = localPair();
+  a.who = 'me';   // 방장 자신은 냄비 · 대왕버섯까지 다 된다
   server.connect(a);
   const client = new Client(withLatency(b, () => fakeLag), { name: myName(), onEvent: clientEvents });
   session = { kind, room, server, client, bots: [], closers, net: '' };
@@ -112,13 +163,13 @@ function enterWorld() {
   const link = new Online({
     connect: () => connectWS(serverUrl),
     client: (conn, onEvent) => new Client(withLatency(conn, () => fakeLag), { name: myName(), key: who.key, onEvent }),
-    onEvent: (e) => { if (e === 'roster') updateHud(); },
+    onEvent: (e, x) => worldEvents(e, x),
     onState: ({ s, client, tries, why }) => {
       $('btnWorld').disabled = s === 'joining';
       if (s === 'on') {
         const fresh = !session;
         session = { kind: 'online', room: '', client, link, bots: [], closers: [() => link.stop()], net: '' };
-        if (fresh) startPlay(); else updateHud();
+        if (fresh) { $('name').value = client.name; if (!who.shared) store.set(NAME_KEY, client.name); startPlay(); } else updateHud();
       }
       $('again').hidden = s !== 'again';
       if (s === 'again') $('againMsg').textContent = tries > 1 ? `다시 잇는 중… (${tries}번째)` : '연결이 끊겨서 다시 잇는 중…';
@@ -149,6 +200,7 @@ async function joinSession(room) {
 
 function startPlay() {
   $('title').hidden = true;
+  potSig = '?';
   $('hud').hidden = false;
   showMsg('');
   const q = linkParams(session.room);
@@ -169,6 +221,8 @@ function leave(reason) {
   if (!session) return;
   const s = session;
   session = null;
+  showBoard(false); boardData = null; shownBoard = false;
+  $('potBox').hidden = true;
   for (const c of s.closers) { try { c(); } catch (e) { /* 정리 중 오류 무시 */ } }
   $('hud').hidden = true;
   $('stick').hidden = true;
@@ -194,7 +248,10 @@ const input = createInput({
     if (e.code === 'KeyI' && debug) { session.client.interp = !session.client.interp; updateHud(); }
     if (e.code === 'KeyB' && debug && session.server) { session.bots.push(new Bot(session.server, 150, session.bots.length + 1)); }
     if (e.code === 'KeyM') { sound.on = !sound.on; store.set(SOUND_KEY, sound.on ? '1' : '0'); updateHud(); }
-    if (e.code === 'Escape') leave('');
+    if (e.code === 'Digit1' && !debug) $('potBox').hidden || $('potEat').click();
+    if (e.code === 'Digit2' && !debug) $('potBox').hidden || $('potLeave').click();
+    if (e.code === 'KeyB' && !debug) showBoard($('board').hidden);
+    if (e.code === 'Escape') { if ($('board').hidden) leave(''); else showBoard(false); }
   },
 });
 
@@ -267,13 +324,15 @@ function frame(now) {
     else if (!session.link && c.lastSnap && performance.now() - Math.max(c.lastSnap, wokeAt) > 5000) leave('서버와 연결이 끊겼어요');
     else {
       const view = c.view(dt);
+      updatePot();
       for (const e of c.drain()) {
         if (e.k === 'map') { renderer.setMap(c.map); updateHud(); }
-        renderer.event(e);
+        renderer.event(sayFor(e) || e);
+        if (e.k === 'part') c.askBoard();   // 소식판도 새로 받아 둔다
         eventSound(e, nearness(c, view, e));
       }
       const t1 = performance.now();
-      renderer.draw(view, { auth: c.auth, debug, roster: c.roster, stats: c.stats, time: now / 1000, dt, meIdNow: c.id });
+      renderer.draw(view, { auth: c.auth, debug, roster: c.roster, stats: c.stats, time: now / 1000, dt, meIdNow: c.id, fightLeft: Math.max(0, (c.fightEnd - performance.now()) / 1000) });
       const t2 = performance.now();
       cost.draw = cost.draw * 0.95 + (t2 - t1) * 0.05;
       cost.frame = cost.frame * 0.95 + (t2 - t0) * 0.05;
@@ -317,6 +376,10 @@ $('btnHost').addEventListener('click', () => {
   store.set(NAME_KEY, myName());
   hostSession('host', newCode());
 });
+$('btnNews').addEventListener('click', () => { showBoard($('board').hidden); });
+$('boardClose').addEventListener('click', () => showBoard(false));
+$('potEat').addEventListener('click', () => session?.client.pot('eat'));
+$('potLeave').addEventListener('click', () => session?.client.pot('leave'));
 $('againNow').addEventListener('click', () => session?.link?.retryNow());
 $('againLeave').addEventListener('click', () => leave(''));
 $('btnSolo').addEventListener('click', () => { unlock(); store.set(NAME_KEY, myName()); hostSession('solo', ''); });

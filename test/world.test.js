@@ -70,7 +70,7 @@ test('10분 동안 입력이 없으면 내보내고, 인사 없는 연결은 10�
 
 test('저장본은 꺼낸 뒤 고쳐도 그대로다', () => {
   const s = new MemoryStore();
-  s.save({ who: 'a', bag: { jelly: 1 } });
+  s.commit({ chars: [{ who: 'a', nameKey: 'a', bag: { jelly: 1 } }] });
   s.load('a').bag.jelly = 9;
   assert.equal(s.load('a').bag.jelly, 1);
 });

@@ -1,6 +1,7 @@
 // 권위 서버. wss://<worker>/world 로 붙으면 하나뿐인 세계(Durable Object 하나)로 넘긴다.
 // 게임 규칙은 브라우저 방장 모드와 같은 ../../src/server.js — 한 코드로 두 곳에서 돈다.
 import { Server, TICK_HZ } from '../../src/server.js';
+import { SqlStore } from './store.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://yh-yeop.github.io',
@@ -35,16 +36,19 @@ export async function whoOf(key) {
 
 // 하루에 쓴 요청 어림 (날짜는 UTC — 한국 아침 9시에 새로 센다)
 export class Usage {
-  constructor() { this.day = 0; this.conns = 0; this.msgs = 0; }
+  constructor(old = null) { this.day = old?.day || 0; this.conns = old?.conns || 0; this.msgs = old?.msgs || 0; }
+  toJSON() { return { day: this.day, conns: this.conns, msgs: this.msgs }; }
   roll() { const d = Math.floor(Date.now() / 86400000); if (d !== this.day) { this.day = d; this.conns = 0; this.msgs = 0; } }
   get used() { this.roll(); return this.conns + Math.ceil(this.msgs / 20); }
 }
 
 // 이름이 Room 인 까닭: 이미 올린 적이 있으면 클래스 이름을 바꿀 때 옮기는 절차가 따로 든다. 하는 일은 세계 하나
 export class Room {
-  constructor() {
-    this.server = new Server({ now: () => Date.now() });   // Worker 의 시계는 I/O · 타이머 사이에만 가지만 틱 간격 재기엔 충분
-    this.usage = new Usage();
+  constructor(state) {
+    this.store = new SqlStore(state.storage);
+    this.store.sweep(Date.now());
+    this.server = new Server({ store: this.store, needWho: true, now: () => Date.now() });   // Worker 의 시계는 I/O · 타이머 사이에만 가지만 틱 간격 재기엔 충분
+    this.usage = new Usage(this.store.get('usage'));   // 서버가 다시 켜져도 오늘 쓴 만큼은 이어서 센다
     this.timer = null;
   }
 
@@ -107,6 +111,11 @@ export class Room {
     return res;
   }
 
-  start() { if (!this.timer) this.timer = setInterval(() => this.server.update(), 1000 / TICK_HZ); }
-  stop() { clearInterval(this.timer); this.timer = null; }
+  start() {
+    if (this.timer) return;
+    let n = 0;
+    this.timer = setInterval(() => { this.server.update(); if (++n % (TICK_HZ * 60) === 0) this.saveUsage(); }, 1000 / TICK_HZ);
+  }
+  stop() { if (this.timer) this.saveUsage(); clearInterval(this.timer); this.timer = null; }
+  saveUsage() { try { this.store.put('usage', this.usage); } catch (e) { /* 다음에 다시. 세는 값이라 조금 틀려도 된다 */ } }
 }

@@ -3,9 +3,9 @@
 export const TS = 16;            // 타일 한 칸 (px)
 export const T = {
   GRASS: 0, FLOWER: 1, PATH: 2, PLAZA: 3, WATER: 4, TREE: 5, WALL: 6, ROOF: 7, DOOR: 8, FENCE: 9,
-  PORTAL: 10, BUSH: 11, ROCK: 12, TALL: 13, STUMP: 14,
+  PORTAL: 10, BUSH: 11, ROCK: 12, TALL: 13, STUMP: 14, POT: 15,
 };
-const SOLID = new Set([T.WATER, T.TREE, T.WALL, T.ROOF, T.FENCE, T.BUSH, T.ROCK, T.STUMP]);
+const SOLID = new Set([T.WATER, T.TREE, T.WALL, T.ROOF, T.FENCE, T.BUSH, T.ROCK, T.STUMP, T.POT]);
 export const START_MAP = 'town';
 
 // 좌표로 정해지는 의사 난수 (꽃 · 풀 무늬, 배치용)
@@ -57,11 +57,14 @@ function buildTown() {
   m.portals.push({ x0: MW - 1, y0: 14, x1: MW - 1, y1: 15, to: 'meadow1', entry: 'west' });
   m.entries.east = { x: (MW - 3) * TS + 8, y: 15 * TS };
   m.start = { x: 20 * TS, y: 15 * TS };
+  // 광장 한가운데 큰 냄비: 한 그릇 먹고 한 그릇 두는 곳
+  m.rect(19, 12, 2, 1, T.POT);
+  m.pot = { x: 20 * TS, y: 13 * TS };
   return finish(m);
 }
 
 // ---------- 초원 (절차 배치, 결정적) ----------
-function buildMeadow({ id, name, w, h, seed, west, east, pond, mobs }) {
+function buildMeadow({ id, name, w, h, seed, west, east, pond, arena, mobs }) {
   const m = blank(id, name, w, h);
   const row = (x) => Math.round(h / 2 + Math.sin((x + seed) / 5) * 2.5);   // 길 아랫줄
   const nearPath = (x, y) => Math.abs(y - row(x) + 0.5) < 3;
@@ -112,6 +115,15 @@ function buildMeadow({ id, name, w, h, seed, west, east, pond, mobs }) {
     if (r > 0.035 || nearPath(x, y) || !farFromEnds(x, y, 5) || m.t[y * w + x] === T.WATER) continue;
     m.set(x, y, r < 0.015 ? T.BUSH : r < 0.027 ? T.ROCK : T.STUMP);
   }
+  // 보스 자리: 길 끝 울타리 앞을 둥글게 비운다
+  const lair = arena && { tx: arena[0], ty: row(arena[0]) };
+  if (lair) {
+    const [, rx, ry] = arena;
+    for (let y = lair.ty - ry; y <= lair.ty + ry; y++) for (let x = lair.tx - rx; x <= lair.tx + rx; x++) {
+      if (Math.hypot((x - lair.tx) / rx, (y - lair.ty) / ry) <= 1 && isSolid(m, x, y) && m.t[y * w + x] !== T.FENCE) m.set(x, y, T.GRASS);
+    }
+    m.boss = { x: lair.tx * TS + 8, y: lair.ty * TS };
+  }
   // 몬스터 자리: 사방이 트인 칸, 입구에서 멀리, 서로 떨어지게
   const open = (x, y) => !isSolid(m, x, y) && !isSolid(m, x + 1, y) && !isSolid(m, x - 1, y) && !isSolid(m, x, y + 1) && !isSolid(m, x, y - 1) && tileAt(m, x, y) !== T.PORTAL;
   let k = 0;
@@ -119,6 +131,7 @@ function buildMeadow({ id, name, w, h, seed, west, east, pond, mobs }) {
     for (let placed = 0; placed < n && k < 4000; k++) {
       const x = 3 + Math.floor(hash(k * 11 + seed, 91) * (w - 6)), y = 3 + Math.floor(hash(17, k * 13 + seed) * (h - 6));
       if (!open(x, y) || !farFromEnds(x, y, 9)) continue;
+      if (lair && Math.hypot(x - lair.tx, y - lair.ty) < 11) continue;
       if (m.spawns.some((s) => Math.abs(s.tx - x) + Math.abs(s.ty - y) < 5)) continue;
       m.spawns.push({ type, tx: x, ty: y, x: x * TS + 8, y: y * TS + 10 });
       placed++;
@@ -131,7 +144,7 @@ function buildMeadow({ id, name, w, h, seed, west, east, pond, mobs }) {
 const BUILDERS = {
   town: buildTown,
   meadow1: () => buildMeadow({ id: 'meadow1', name: '말랑 초원 · 들머리', w: 46, h: 28, seed: 3, west: 'town', east: 'meadow2', mobs: [['slime', 7], ['rabbit', 3]] }),
-  meadow2: () => buildMeadow({ id: 'meadow2', name: '말랑 초원 · 버섯 언덕', w: 46, h: 30, seed: 11, west: 'meadow1', east: null, pond: [30, 7, 4, 2], mobs: [['mushroom', 5], ['slime', 3], ['rabbit', 2]] }),
+  meadow2: () => buildMeadow({ id: 'meadow2', name: '말랑 초원 · 버섯 언덕', w: 46, h: 30, seed: 11, west: 'meadow1', east: null, pond: [30, 7, 4, 2], arena: [33, 9, 7], mobs: [['mushroom', 5], ['slime', 3], ['rabbit', 2]] }),
 };
 const cache = new Map();
 export function getMap(id) {
