@@ -121,7 +121,8 @@ button,input{font:inherit;color:inherit}
 .board h2{font-weight:400;font-size:1em;color:var(--lemon);text-align:center}
 .board ul{list-style:none;display:flex;flex-direction:column;gap:calc(3 * var(--px))}
 .board li{display:flex;gap:calc(6 * var(--px));justify-content:space-between}
-.board li span:last-child{flex:none;color:#a9a5c4}
+.board li span:first-child{min-width:0}
+.board li span + span{flex:none;color:#a9a5c4}
 .board li.hot span:first-child{color:var(--mint)}
 .board .tip{color:#a9a5c4}
 .board .tip:empty{display:none}

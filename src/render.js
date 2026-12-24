@@ -273,10 +273,10 @@ export function createRenderer(canvas) {
         const fl = flash.has(o.id);
         const tm = st ? st.frozen ?? (st.frozen = time) : time;   // 멈춘 동안은 그 순간의 모습 그대로
         let pose = 'rest', phase = Math.floor(tm * 3) % 2;
-        if (o.type === 'king') {
+        if (o.type === 'king') {   // 몸이 커서 맞을 때마다 하얗게 번쩍이면 눈이 아프다: 떨림과 숫자만
           ctx.fillRect(sX - 24, sY - 3, 48, 6); ctx.fillRect(sX - 19, sY - 5, 38, 10);
           if (o.state === 2) { pose = 'wind'; phase = Math.floor(tm * 12) % 2; } else if (o.moving || o.state === 3) { pose = 'move'; phase = Math.floor(tm * (o.state === 3 ? 14 : 6)) % 2; }
-          const s = bossSprite(o.fx, o.part || 0, pose, phase, fl), jx = (fl || pose === 'wind') && !opt.calm ? (Math.random() < 0.5 ? -1 : 1) : 0;
+          const s = bossSprite(o.fx, o.part || 0, pose, phase, false), jx = (fl || pose === 'wind') && !opt.calm ? (Math.random() < 0.5 ? -1 : 1) : 0;
           ctx.drawImage(s, sX - s.ax + jx, sY - s.ay);
           if (alert.get(o.id)) drawNum(ctx, '!', sX, sY - 78, PAL.lemon, 3);
           continue;
@@ -491,7 +491,7 @@ export function createRenderer(canvas) {
     if (todo.some(([, ok]) => !ok)) {
       ctx.textAlign = 'right';
       todo.forEach(([text, ok], i) => {
-        const X = VW - 8, Y = 38 + i * 14;
+        const X = VW - 8, Y = 56 + i * 14;   // 위 막대(나가기까지) 아래
         ctx.fillStyle = PAL.ink; ctx.fillRect(X - 8, Y - 11, 9, 9); ctx.fillStyle = ok ? PAL.mint : PAL.ink2; ctx.fillRect(X - 7, Y - 10, 7, 7);
         if (ok) { ctx.fillStyle = PAL.ink; ctx.fillRect(X - 6, Y - 7, 2, 2); ctx.fillRect(X - 4, Y - 6, 1, 2); ctx.fillRect(X - 3, Y - 8, 2, 2); }
         outlined(text, X - 12, Y, ok ? PAL.mist : PAL.white);
@@ -528,10 +528,10 @@ export function createRenderer(canvas) {
       if (k !== 'coin' && !n) continue;
       const w = drawNumWidth(String(n));
       rx -= w;
-      drawNum(ctx, n, rx + w / 2, 9, PAL.white, 1);
+      drawNum(ctx, n, rx + w / 2, 33, PAL.white, 1);
       const s = itemSprite(k);
       rx -= 11;
-      ctx.drawImage(s, rx, 4);
+      ctx.drawImage(s, rx, 28);
       rx -= 6;
     }
   }
